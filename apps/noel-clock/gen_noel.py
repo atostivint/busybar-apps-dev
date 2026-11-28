@@ -111,6 +111,29 @@ OUT_DIR = HERE / "assets"
 UNIT = 300  # fixed-point: 1 px == UNIT units (velocities become integers/frame)
 
 # ---------------------------------------------------------------------------
+# Rounded outer corners (2-px staircase radius): these 12 pixels are forced to
+# alpha 0 in EVERY frame of EVERY asset, so the display has soft rounded corners.
+# ---------------------------------------------------------------------------
+CORNER_MASK = (
+    (0, 0), (1, 0), (0, 1),        # top-left
+    (71, 0), (70, 0), (71, 1),     # top-right
+    (0, 15), (1, 15), (0, 14),     # bottom-left
+    (71, 15), (70, 15), (71, 14),  # bottom-right
+)
+
+
+def apply_corner_mask(frames):
+    """Bake the rounded-corner mask into frames (alpha 0 / fully absent at the 12 corners)."""
+    masked = []
+    for fr in frames:
+        buf = bytearray(fr)
+        for x, y in CORNER_MASK:
+            i = (y * W + x) * 4
+            buf[i:i + 4] = b"\x00\x00\x00\x00"
+        masked.append(bytes(buf))
+    return masked
+
+# ---------------------------------------------------------------------------
 # Palette: char -> (r, g, b, a)
 # ---------------------------------------------------------------------------
 PAL = {
@@ -1404,7 +1427,7 @@ def verify():
             blit(grid, TREE, TREE_X, TREE_Y)
             bb = bbox_of(grid)
         elif kind in ("oneshot", "scene-anim"):
-            bb = union_bbox(BUILDERS[name]())
+            bb = union_bbox(apply_corner_mask(BUILDERS[name]()))
         else:
             bb = (0, 0, W - 1, H - 1)  # sky: full-frame opaque background
         print(f"{name}: magic={magic} w={w} h={h} fps={fps} frames={frames} bytes={len(data)} bbox={bb}")
@@ -1637,6 +1660,7 @@ def main():
         if name.startswith("night_"):
             night_assert(frames)                    # built-in assertion (opaque/on-palette/>=MIN_LIT)
             frames = [rgba_to_bgra(f) for f in frames]
+        frames = apply_corner_mask(frames)          # rounded outer corners (alpha 0) on every asset
         assert all(len(f) == W * H * 4 for f in frames), name
         path = OUT_DIR / name
         write_anim(path, frames, W, H, FPS)
