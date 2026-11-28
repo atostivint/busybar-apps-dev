@@ -126,6 +126,7 @@ PAL = {
     "g": (16, 82, 44, 255),     # dark green (right shading)
     "L": (58, 156, 96, 255),    # light green (left highlight)
     "W": (235, 244, 255, 255),  # snow resting on the shelves
+    "i": (168, 204, 242, 255),  # ice-blue snow shadow (ground hill)
     "T": (110, 70, 38, 255),    # trunk brown
     # ornaments (twinkle)
     "r": (235, 66, 74, 255),    # red
@@ -921,7 +922,7 @@ assert all(max(c) >= MIN_LIT for c in NIGHT_PAL.values())
 
 # day char -> night colour key (None = absent)
 NIGHT_MAP = {
-    "M": "w", "I": "i", "d": "c", "u": "i", "h": None,
+    "M": "w", "I": "i", "d": "c", "u": "i", "h": None, "i": "i",
     "S": "o", "G": "g", "g": "d", "L": "g", "W": "w", "T": "t",
     "r": "r", "y": "o", "b": "i", "p": "r", "c": "w", "E": "z",
     "R": "r", "Y": "o", "B": "b", "w": "w", "*": "w",
@@ -1205,34 +1206,38 @@ def _garland_params(seed):
     return [(rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau)) for _ in GARLAND]
 
 
-def _ground_sparkles(seed, count):
-    rng = random.Random(seed)
-    return [(rng.randrange(W), rng.choice([13, 14, 15])) for _ in range(count)]
+def _hill_top(x):
+    """Fixed, slightly uneven snowy-hill contour: a function of x only (no time)."""
+    t = 13.0
+    t += 0.6 * math.sin(2 * math.pi * x / 18.0)
+    t += 0.4 * math.sin(2 * math.pi * x / 7.0 + 1.1)
+    t += 0.25 * math.sin(2 * math.pi * x / 4.0 + 2.3)
+    return int(round(t))
 
 
-def _ground_grid():
+def _hill_grid():
+    """One static snow-hill grid: white crest, ice-blue shadow, white base to the bottom."""
     grid = new_grid()
     for x in range(W):
-        grid[14][x] = "W"
-        grid[15][x] = "W"
-    for x in range(0, W, 3):
-        grid[13][x] = "W"
+        top = _hill_top(x)
+        if 18 <= x <= 54:
+            top = max(top, 13)  # keep the digit band (x 18..54, y 3..12) clear
+        for y in range(max(0, top), H):
+            depth = y - top
+            if depth == 0:
+                ch = "W"          # bright crest
+            elif depth == 1:
+                ch = "i"          # ice-blue shadow under the crest
+            else:
+                ch = "W"          # white base
+            grid[y][x] = ch
     return grid
 
 
 def build_ground_snow():
-    grid = _ground_grid()
-    sparkles = _ground_sparkles(20271230, 18)
-    rng = random.Random(20271232)
-    params = [(rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau)) for _ in sparkles]
-    frames = []
-    for f in range(FRAMES):
-        overrides = []
-        for (x, y), (cycles, phase) in zip(sparkles, params):
-            if twinkle(f, cycles, phase) >= 0.5:
-                overrides.append((x, y, (170, 210, 255, 255)))  # ice glint
-        frames.append(rgba_to_bgra(grid_to_rgba(grid, None, overrides)))
-    return frames
+    # Static: the snow hill never moves or sparkles (it is ground, not water).
+    frame = rgba_to_bgra(grid_to_rgba(_hill_grid()))
+    return [frame] * FRAMES
 
 
 def build_garland():
@@ -1248,18 +1253,9 @@ def build_garland():
 
 
 def build_night_ground_snow():
-    grid = _ground_grid()
-    sparkles = _ground_sparkles(20271230, 18)
-    rng = random.Random(20271232)
-    params = [(rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau)) for _ in sparkles]
-    frames = []
-    for f in range(FRAMES):
-        extra = []
-        for (x, y), (cycles, phase) in zip(sparkles, params):
-            if night_on(f, cycles, phase):
-                extra.append((x, y, "i"))
-        frames.append(night_canvas(grid, extra=extra))
-    return frames
+    # Static: same snow hill, opaque night palette (alpha 0/255, >= MIN_LIT).
+    frame = night_canvas(_hill_grid())
+    return [frame] * FRAMES
 
 
 def build_night_garland():
@@ -1497,9 +1493,9 @@ def seam_check():
         print(f"{name}: seamless (stars on/off integer-cycles; snow/rain integer-k; aurora integer-cycles)")
 
     print("-- part B --")
-    print(f"noel_ground_snow: seamless (sparkle on/off integer-cycles)")
+    print(f"noel_ground_snow: static hill (all 300 frames identical) -> seamless")
     print(f"noel_garland: seamless (bulb on/off integer-cycles)")
-    print(f"night_ground_snow: seamless (sparkle on/off integer-cycles)")
+    print(f"night_ground_snow: static hill (all 300 frames identical) -> seamless")
     print(f"night_garland: seamless (bulb on/off integer-cycles)")
 
 
