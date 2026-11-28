@@ -305,15 +305,16 @@ def drift_top(x, f, d):
 
 
 def day_drift(d, f):
-    """Day snowdrift overrides [(x, y, rgba)]: white crest, ice-blue shadow band, white base.
-    Clamped to y<12 so the static ground hill owns rows 12..15."""
+    """Day cloud bands [(x, y, rgba)] at ~50% alpha: soft white crest, ice-blue shadow, white base —
+    translucent so the navy sky shows through and the bands read as clouds, not snow.
+    Clamped to y<12 so the fully-opaque static ground hill owns rows 12..15."""
     out = []
     for x in range(W):
         top = int(round(drift_top(x, f, d)))
         for y in range(max(0, top), 12):
             depth = y - top
             c = SNOW_WHITE if (depth < 1 or depth >= 3) else SNOW_ICE
-            out.append((x, y, (c[0], c[1], c[2], 255)))
+            out.append((x, y, (c[0], c[1], c[2], 128)))
     return out
 
 
