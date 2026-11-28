@@ -670,23 +670,26 @@ def build_sleigh():
 
 
 def build_shooting_star():
-    """60 frames = 3 s @ 20 fps, one shot: an opaque 3-px head dragging a tapered
-    streak diagonally across the display, then burning out.
+    """60 frames = 3 s @ 20 fps, one shot: an opaque 3-px head dragging an opaque,
+    brightness-tapered streak diagonally across the display, then burning out.
 
-    The old 30-frame version was a lone 1-px head with an alpha 27..192 trail, which
-    the firmware blended into the scene and read as nothing on the bar. Here the head
-    is 3 px of warm white at full alpha and the 8-step trail starts near-opaque
-    (255 -> 120) before a gentle fade whose floor is 60, so every frame carries a
-    ~8..11 px streak instead of isolated specks. The trail is seeded 8 steps before
-    frame 0, so the streak is already lit when it enters at the top-right corner.
+    Every lit pixel is alpha 255 and absent is alpha 0 — exactly like the sleigh —
+    because the firmware blended the old partial-alpha trail (27..255) into the scene
+    and the event read as nothing on the bar. The taper is now carried by streak
+    LENGTH and by stepping the tail down gold -> amber -> copper -> bronze, and the
+    burn-out shortens the tail and narrows the head instead of lowering alpha. The
+    trail is seeded 8 steps before frame 0, so the streak is already lit when it
+    enters at the top-right corner.
     """
     N = 8                          # trail steps (past head positions)
     HEAD = 3                       # head width in px
     HEAD_C = (255, 246, 210)       # warm white core
-    TRAIL_C = (255, 232, 168)      # warm gold tail
-    # alpha per trail step, newest first: near-opaque behind the head, then a gentle
-    # fade that never drops below 60 before the burn-out frames.
-    TRAIL_A = (255, 205, 155, 115, 100, 85, 72, 60)
+    # Opaque taper, newest first: brightness steps replace the old per-pixel alpha ramp.
+    TRAIL_C = ((255, 232, 168), (255, 232, 168),      # gold
+               (255, 190, 90), (255, 190, 90),        # amber
+               (215, 130, 65), (215, 130, 65),        # copper
+               (160, 95, 50), (160, 95, 50))          # dark bronze
+    BURN = 52                                       # first burn-out frame
 
     def pos(f):
         """Path sample: enters the top-right corner, leaves at the bottom-left."""
@@ -697,11 +700,15 @@ def build_shooting_star():
     frames = []
     for f in range(60):
         k = f + N                                  # head index in `samples`
-        fade = 1.0 if f < 52 else max(0.0, (59 - f) / 8.0)   # burn out over the last 8
+        drop = 0 if f < BURN else (f - BURN + 1)   # 1..8 across the burn-out
+        if drop >= 8:                              # frame 59: nothing left
+            frames.append(rgba_to_bgra(grid_to_rgba(new_grid())))
+            continue
+        width = HEAD if drop == 0 else max(1, HEAD - drop // 3)   # 3 -> 2 -> 1
         hx, hy = samples[k]
         hx, hy = int(round(hx)), int(round(hy))
         tail = {}
-        for j in range(N):
+        for j in range(N - drop):
             # Rasterise each tail step as a segment down to the next sample, so the
             # 1.14 px/frame step never leaves a 1-px hole between two positions.
             ax, ay = samples[k - j]
@@ -709,18 +716,15 @@ def build_shooting_star():
             ax, ay = int(round(ax)), int(round(ay))
             bx, by = int(round(bx)), int(round(by))
             n = max(abs(bx - ax), abs(by - ay))
-            a = int(round(TRAIL_A[j] * fade))
             for t in range(n + 1):
                 px = ax if n == 0 else int(round(ax + (bx - ax) * t / n))
                 py = ay if n == 0 else int(round(ay + (by - ay) * t / n))
                 p = py * W + px
-                if 0 <= px < W and 0 <= py < H and a > tail.get(p, -1):
-                    tail[p] = a
-        overrides = [(p % W, p // W,
-                      (TRAIL_C[0], TRAIL_C[1], TRAIL_C[2], a)) for p, a in tail.items()]
-        for d in range(HEAD):                      # fully opaque 3-px head, drawn last
-            overrides.append((hx + d - 1, hy,
-                              (HEAD_C[0], HEAD_C[1], HEAD_C[2], int(round(255 * fade)))))
+                if 0 <= px < W and 0 <= py < H and j < tail.get(p, N):
+                    tail[p] = j                    # brightest step wins
+        overrides = [(p % W, p // W, TRAIL_C[j] + (255,)) for p, j in tail.items()]
+        for d in range(width):                     # opaque head, drawn last
+            overrides.append((hx + d - width // 2, hy, HEAD_C + (255,)))
         frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), None, overrides)))
     return frames
 
