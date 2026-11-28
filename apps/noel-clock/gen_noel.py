@@ -1198,12 +1198,7 @@ GARLAND_TOP = [
     (24, 1, "r"), (28, 1, "G"), (32, 1, "y"), (36, 1, "r"), (40, 1, "G"), (44, 1, "y"),
     (48, 1, "r"), (52, 1, "G"),
 ]
-GARLAND_BOTTOM = [
-    (0, 14, "y"), (4, 14, "r"), (8, 14, "G"), (12, 14, "y"), (16, 14, "r"), (20, 14, "G"),
-    (24, 14, "y"), (28, 14, "r"), (32, 14, "G"), (36, 14, "y"), (40, 14, "r"), (44, 14, "G"),
-    (48, 14, "y"), (52, 14, "r"),
-]
-GARLAND = GARLAND_TOP + GARLAND_BOTTOM
+GARLAND = GARLAND_TOP
 
 
 def _garland_params(seed):
@@ -1251,9 +1246,7 @@ def build_garland():
     for f in range(FRAMES):
         overrides = []
         for (x, y, key), (cycles, phase) in zip(GARLAND, params):
-            if y >= 13:
-                overrides.append((x, y, PAL[key]))          # bottom strand frozen (always on)
-            elif twinkle(f, cycles, phase) >= 0.5:          # top strand twinkles
+            if twinkle(f, cycles, phase) >= 0.5:              # top strand twinkles
                 overrides.append((x, y, PAL[key]))
         frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), None, overrides)))
     return frames
@@ -1271,9 +1264,7 @@ def build_night_garland():
     for f in range(FRAMES):
         extra = []
         for (x, y, key), (cycles, phase) in zip(GARLAND, params):
-            if y >= 13:
-                extra.append((x, y, NIGHT_MAP[key]))         # bottom strand frozen (always on)
-            elif night_on(f, cycles, phase):                 # top strand twinkles
+            if night_on(f, cycles, phase):                    # top strand twinkles
                 extra.append((x, y, NIGHT_MAP[key]))
         frames.append(night_canvas(new_grid(), extra=extra))
     return frames
@@ -1503,9 +1494,9 @@ def seam_check():
 
     print("-- part B --")
     print(f"noel_ground_snow: static hill (all 300 frames identical) -> seamless")
-    print(f"noel_garland: seamless (top bulbs on/off integer-cycles; bottom bulbs frozen)")
+    print(f"noel_garland: seamless (top bulbs on/off integer-cycles)")
     print(f"night_ground_snow: static hill (all 300 frames identical) -> seamless")
-    print(f"night_garland: seamless (top bulbs on/off integer-cycles; bottom bulbs frozen)")
+    print(f"night_garland: seamless (top bulbs on/off integer-cycles)")
 
 
 def _seam_night(smoke=None, snow=None):
