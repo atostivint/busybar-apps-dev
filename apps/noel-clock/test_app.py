@@ -219,8 +219,10 @@ class Look(unittest.TestCase):
 class LookReal(unittest.TestCase):
     CFG = {"url": "http://ha.test", "token": "secret-token", "entity": "weather.maison"}
 
-    def make(self, weather="real", moon="full", home=CFG, moon_at=None, reroll=0):
+    def make(self, weather="real", moon="full", home=CFG, moon_at=None, reroll=0,
+             entity=CFG["entity"]):
         return app.Look("sapin", weather, moon, reroll, clock=FakeClock(), home=home,
+                        entity=entity,
                         moon_at=moon_at or (lambda: datetime(2024, 4, 8, 18, 21,
                                                              tzinfo=timezone.utc)))
 
@@ -236,17 +238,22 @@ class LookReal(unittest.TestCase):
         noise = io.StringIO()
         with mock.patch("app.random.choice", return_value="pluie"), \
              contextlib.redirect_stderr(noise):
-            look = self.make(home=None)
+            look = self.make(home=None, entity="weather.pirateweather")
         self.assertEqual(look.weather, "pluie")
-        self.assertIn("HA_URL/HA_TOKEN", noise.getvalue())
+        text = noise.getvalue()
+        self.assertIn("[err]", text)
+        self.assertIn("HA_URL/HA_TOKEN", text)
+        self.assertIn("entity=weather.pirateweather", text)
+        self.assertIn("random sky instead", text)
 
     def test_missing_entity_falls_back_and_names_the_problem(self):
         noise = io.StringIO()
         home = dict(self.CFG, entity=None)
         with mock.patch("app.random.choice", return_value="claire"), \
              contextlib.redirect_stderr(noise):
-            look = self.make(home=home)
+            look = self.make(home=home, entity=None)
         self.assertEqual(look.weather, "claire")
+        self.assertIn("[err]", noise.getvalue())
         self.assertIn("no weather entity", noise.getvalue())
         self.assertNotIn("secret-token", noise.getvalue())
 
@@ -256,11 +263,14 @@ class LookReal(unittest.TestCase):
                         side_effect=ha.HAError("HTTP 401 for weather.maison")), \
              mock.patch("app.random.choice", return_value="neige"), \
              contextlib.redirect_stderr(noise):
-            look = self.make()
+            look = self.make(entity="weather.pirateweather")
         self.assertEqual(look.weather, "neige")
-        self.assertIn("HTTP 401", noise.getvalue())
-        self.assertIn("random sky", noise.getvalue())
-        self.assertNotIn("secret-token", noise.getvalue())
+        text = noise.getvalue()
+        self.assertIn("[err]", text)
+        self.assertIn("HTTP 401", text)
+        self.assertIn("entity=weather.pirateweather", text)
+        self.assertIn("random sky", text)
+        self.assertNotIn("secret-token", text)
 
     def test_unmapped_state_falls_back_to_random(self):
         noise = io.StringIO()
@@ -1349,6 +1359,59 @@ class HAClient(unittest.TestCase):
             with self.assertRaises(ha.HAError):
                 ha.weather_state({"url": "http://ha.test", "token": "t", "entity": None})
         urlopen.assert_not_called()
+
+
+class StartupLog(unittest.TestCase):
+    def args(self, *argv):
+        return app.build_parser().parse_args(list(argv))
+
+    def look(self, weather="real", home=None, entity="weather.pirateweather"):
+        noise = io.StringIO()
+        with contextlib.redirect_stderr(noise):   # the fallback line is not under test here
+            return app.Look("sapin", weather, "full", 0, clock=FakeClock(),
+                            home=home, entity=entity)
+
+    def test_real_weather_names_the_configured_entity(self):
+        args = self.args("--weather", "real",
+                         "--ha-weather-entity", "weather.pirateweather")
+        message = app.startup_message("http://bar:8321", args, self.look(), night=False)
+        self.assertIn("ha_entity=weather.pirateweather", message)
+        self.assertIn("(real)", message)
+        self.assertIn("night=auto->off", message)
+
+    def test_the_entity_comes_from_the_option_or_the_environment(self):
+        saved = os.environ.pop("HA_WEATHER_ENTITY", None)
+        try:
+            self.assertEqual(app.ha_entity("weather.arg"), "weather.arg")
+            self.assertIsNone(app.ha_entity(None))
+            os.environ["HA_WEATHER_ENTITY"] = "weather.env"
+            self.assertEqual(app.ha_entity(None), "weather.env")
+        finally:
+            os.environ.pop("HA_WEATHER_ENTITY", None)
+            if saved is not None:
+                os.environ["HA_WEATHER_ENTITY"] = saved
+
+    def test_random_weather_or_no_entity_prints_no_ha_entity(self):
+        args = self.args("--weather", "random")
+        message = app.startup_message("http://bar", args,
+                                      self.look(weather="neige", entity="weather.x"),
+                                      night=True)
+        self.assertNotIn("ha_entity=", message)
+        args = self.args("--weather", "real")
+        message = app.startup_message("http://bar", args, self.look(entity=None),
+                                      night=False)
+        self.assertNotIn("ha_entity=", message)
+
+    def test_the_message_never_carries_a_token_or_url(self):
+        args = self.args("--weather", "real", "--ha-token", "secret-token")
+        home = {"url": "http://u:p@ha.test", "token": "secret-token",
+                "entity": "weather.pirateweather"}
+        message = app.startup_message("http://bar", args,
+                                      self.look(weather="neige", home=home),
+                                      night=False)
+        self.assertNotIn("secret-token", message)
+        self.assertNotIn("u:p", message)
+        self.assertNotIn("ha.test", message)
 
 
 class MoonPhase(unittest.TestCase):

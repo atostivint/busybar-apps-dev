@@ -28,6 +28,7 @@ plays the night_* set.
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import signal
 import subprocess
@@ -223,6 +224,15 @@ def resolve_night(mode, start, end, moment):
     return in_night_window(night_at(moment), start, end)
 
 
+def ha_entity(value=None):
+    """The weather entity from the option or HA_WEATHER_ENTITY, or None.
+
+    Kept apart from ha.config() so the name survives in the logs even when the
+    URL and token are missing: the deployed k3s variation sets only the entity.
+    """
+    return (value or os.environ.get(ha.ENTITY_ENV) or "").strip() or None
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="noel-clock",
@@ -357,11 +367,12 @@ class Look:
     """
 
     def __init__(self, style, weather, moon, reroll, clock=time.monotonic,
-                 home=None, moon_at=datetime.now, night=False):
+                 home=None, moon_at=datetime.now, night=False, entity=None):
         self.style = style
         self.every = max(0.0, float(reroll)) * 60.0
         self.clock = clock
         self.home = home            # ha.config() result, or None
+        self.entity = entity        # weather entity name, kept for the logs
         self.moon_at = moon_at      # when the real phase is read
         self.night = night          # night_* art for every layer
         self._weather_mode = weather
@@ -374,6 +385,10 @@ class Look:
     def _say(message):
         print(message, file=sys.stderr, flush=True)
 
+    def _entity_note(self):
+        """' (entity=weather.x)', or '' when no entity is configured."""
+        return f" (entity={self.entity})" if self.entity else ""
+
     def choose_weather(self):
         """A sky name for the current mode; 'real' never raises, it falls back."""
         mode = self._weather_mode
@@ -382,20 +397,23 @@ class Look:
         if mode != "real":
             return mode
         if self.home is None:
-            self._say("weather=real but HA_URL/HA_TOKEN are not set: random sky instead")
+            self._say("[err] weather=real but HA_URL/HA_TOKEN are not configured"
+                      f"{self._entity_note()}: random sky instead")
             return random.choice(sorted(WEATHERS))
         if not self.home.get("entity"):
-            self._say("weather=real but no weather entity (--ha-weather-entity or "
-                      "HA_WEATHER_ENTITY): random sky instead")
+            self._say("[err] weather=real but no weather entity is configured"
+                      f"{self._entity_note()}: random sky instead")
             return random.choice(sorted(WEATHERS))
         try:
             state, attributes = ha.weather_state(self.home)
         except ha.HAError as exc:
-            self._say(f"weather=real: {exc}; random sky instead")
+            self._say(f"[err] weather=real: {exc}{self._entity_note()}; "
+                      "random sky instead")
             return random.choice(sorted(WEATHERS))
         sky = ha.condition_sky(state, attributes)
         if sky is None:
-            self._say(f"weather=real: HA state {state!r} has no sky; random one instead")
+            self._say(f"[err] weather=real: HA state {state!r} has no sky"
+                      f"{self._entity_note()}; random one instead")
             return random.choice(sorted(WEATHERS))
         return sky
 
@@ -720,6 +738,22 @@ def fire(bar, layers, eid, color, hour12, today=None, night=False, caps=None):
                       extras=[event_element(eid, night)], text=text)
 
 
+def startup_message(base, args, look, night):
+    """The one startup line: names the HA entity when real weather is selected,
+    and never a URL or a token."""
+    parts = [f"noel-clock: host={base}",
+             f"priority={args.priority}",
+             f"style={args.style}",
+             f"weather={look.weather} ({args.weather})"]
+    if args.weather == "real" and look.entity:
+        parts.append(f"ha_entity={look.entity}")
+    parts += [f"reroll={args.reroll:g} min",
+              f"night={args.night}->{'on' if night else 'off'}",
+              f"({format_hhmm(args.night_from)}-{format_hhmm(args.night_to)})",
+              f"time={'12h' if args.hour12 else '24h'}"]
+    return " ".join(parts)
+
+
 def seconds_to_next_minute():
     """Sleep length that lands a moment after the minute turns."""
     return max(0.2, 60.0 - (time.time() % 60.0) + 0.05)
@@ -730,19 +764,16 @@ def main(argv=None):
     bar = anim.Bar(args.host, APP, priority=args.priority)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
+    entity = ha_entity(args.ha_weather_entity)
+    home = ha.config(args.ha_url, args.ha_token, entity)
     night = resolve_night(args.night, args.night_from, args.night_to, datetime.now())
     look = Look(args.style, args.weather, args.moon, args.reroll,
-                home=ha.config(args.ha_url, args.ha_token, args.ha_weather_entity),
-                night=night)
+                home=home, entity=entity, night=night)
     layers = Layers(bar, look.stack())
     caps = Snowcaps(bar)
     events = Events({"sleigh": (args.sleigh_min, args.sleigh_max),
                      "star": (args.star_min, args.star_max)})
-    print(f"noel-clock: host={bar.base} priority={args.priority} style={args.style} "
-          f"weather={look.weather} ({args.weather}) reroll={args.reroll:g} min "
-          f"night={args.night}->{'on' if night else 'off'} "
-          f"({format_hhmm(args.night_from)}-{format_hhmm(args.night_to)}) "
-          f"time={'12h' if args.hour12 else '24h'}", flush=True)
+    print(startup_message(bar.base, args, look, night), flush=True)
     try:
         # The manager hard-kills apps on Windows, so `finally` never runs there:
         # start every run by wiping whatever the previous one left on the bar.
