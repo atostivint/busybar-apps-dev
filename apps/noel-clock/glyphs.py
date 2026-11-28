@@ -53,6 +53,21 @@ FRAMES = 24                          # 1.2 s at 20 fps, then the last frame hold
 FPS = 20
 
 
+# Empirical horizontal correction, measured on the bar: for "23:30" (width 35)
+# the firmware digits sit 1 px right of the atlas-derived model — five frost
+# pixels landed on empty space at x 18/26/37/45/34, and OCR confidence went
+# 0.489 -> 0.826 once the glyph model was shifted +1. The firmware anchors text
+# at x - width // 2 (truncation); the model used round-half-up, which is exactly
+# 1 px left on odd widths and identical on even ones. This moves the cap/frost
+# overlay only: the time element is drawn by the firmware and stays untouched.
+CAP_SHIFT_X = 1
+
+
+def anchor_left(width, x=CENTER_X):
+    """Firmware text anchor: round-half-up, plus CAP_SHIFT_X on odd widths."""
+    return x - (width + 1) // 2 + (CAP_SHIFT_X if width % 2 else 0)
+
+
 def layout(text, x=CENTER_X, y=CENTER_Y):
     """Pixels lit by `text` in the bar's extra_large font, as a set of (x, y)."""
     pen = 0
@@ -64,8 +79,7 @@ def layout(text, x=CENTER_X, y=CENTER_Y):
         max_right = max(max_right, pen + ox + width)
         pen += advance
     width = max(1, max(pen, max_right))
-    # JS Math.round rounds halves up; (n + 1) // 2 does the same for positives.
-    left = x - (width + 1) // 2
+    left = anchor_left(width, x)
     top = y - (LINE_HEIGHT + 1) // 2
     lit = set()
     for pen_x, ox, oy, glyph_w, rows in placed:
@@ -87,7 +101,8 @@ def caps_and_frost(text):
     The cap is the topmost lit pixel of each glyph column: the firmware draws
     the digits from y 3, so a pixel above that would leave the band the corner
     was measured against. The frost is the next row down, only where the glyph
-    is actually lit.
+    is actually lit AND directly under a cap, so no frost pixel can sit off the
+    glyph on empty background (the stray-pixel bug).
     """
     lit = {(x, y) for x, y in layout(text)
            if BAND_X[0] <= x <= BAND_X[1] and BAND_Y[0] <= y <= BAND_Y[1]}
@@ -95,7 +110,8 @@ def caps_and_frost(text):
     for x, y in lit:
         tops[x] = min(y, tops.get(x, y))
     caps = {(x, y) for x, y in tops.items()}
-    frost = {(x, y + 1) for x, y in tops.items() if (x, y + 1) in lit}
+    frost = {(x, y + 1) for x, y in tops.items()
+             if (x, y) in caps and (x, y + 1) in lit}
     return caps, frost
 
 

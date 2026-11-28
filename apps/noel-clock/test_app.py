@@ -846,8 +846,26 @@ class Glyphs(unittest.TestCase):
         lit = glyphs.layout("88:88")
         xs = [x for x, _y in lit]
         ys = [y for _x, y in lit]
-        self.assertEqual((min(xs), max(xs)), (18, 51))
+        self.assertEqual((min(xs), max(xs)), (19, 52))
         self.assertEqual((min(ys), max(ys)), (3, 12))
+
+    def test_the_measured_plus_one_shift(self):
+        # The captured time was "23:30" (width 35): the model was 1 px left, so
+        # every cap moves +1; an even width (32) is unaffected.
+        self.assertEqual(glyphs.CAP_SHIFT_X, 1)
+        self.assertEqual(glyphs.anchor_left(35), 19)
+        self.assertEqual(glyphs.anchor_left(32), 20)
+        caps, _frost = glyphs.caps_and_frost("23:30")
+        self.assertEqual(min(x for x, _y in caps), 19)
+
+    def test_frost_only_sits_under_a_cap_on_a_lit_pixel(self):
+        caps, frost = glyphs.caps_and_frost("23:30")
+        lit = glyphs.layout("23:30")
+        self.assertTrue(frost)
+        for x, y in frost:
+            with self.subTest(pixel=(x, y)):
+                self.assertIn((x, y), lit)
+                self.assertIn((x, y - 1), caps)
 
     def test_caps_sit_on_the_top_column_of_lit_glyphs_only(self):
         caps, frost = glyphs.caps_and_frost("12:34")
