@@ -613,25 +613,28 @@ class Styles(unittest.TestCase):
 
 
 class Night(unittest.TestCase):
-    def test_the_prefix_helper_leaves_day_names_alone(self):
+    def test_the_prefix_helper_replaces_the_day_prefix(self):
         self.assertEqual(app.asset("noel_moon_full.anim"), "noel_moon_full.anim")
         self.assertEqual(app.asset("noel_moon_full.anim", True),
-                         "night_noel_moon_full.anim")
+                         "night_moon_full.anim")
+        self.assertEqual(app.asset("other.anim", True), "night_other.anim")
 
     def test_every_map_value_has_a_night_twin(self):
         for name in (tuple(app.STYLES.values()) + tuple(app.WEATHERS.values())
                      + tuple(app.MOONS.values())):
             with self.subTest(name=name):
-                self.assertEqual(app.asset(name, True), "night_" + name)
+                self.assertEqual(app.asset(name, True),
+                                 "night_" + name[len("noel_"):])
+                self.assertNotIn("night_noel_", app.asset(name, True))
 
     def test_the_night_stack_keeps_ids_and_order(self):
         day = app.stack_for("village", "aurore", "blue")
         night = app.stack_for("village", "aurore", "blue", night=True)
         self.assertEqual([eid for eid, *_ in night], [eid for eid, *_ in day])
         self.assertEqual([name for _id, name, _x, _y in night],
-                         ["night_noel_sky_aurore.anim",
-                          "night_noel_moon_blue.anim",
-                          "night_noel_scene_village.anim"])
+                         ["night_sky_aurore.anim",
+                          "night_moon_blue.anim",
+                          "night_scene_village.anim"])
         self.assertEqual([name for _id, name, _x, _y in day],
                          ["noel_sky_aurore.anim", "noel_moon_blue.anim",
                           "noel_scene_village.anim"])
@@ -647,7 +650,7 @@ class Night(unittest.TestCase):
     def test_the_event_element_follows_the_mode(self):
         self.assertEqual(app.event_element("sleigh")["path"], "noel_sleigh.anim")
         night = app.event_element("sleigh", night=True)
-        self.assertEqual(night["path"], "night_noel_sleigh.anim")
+        self.assertEqual(night["path"], "night_sleigh.anim")
         self.assertEqual(night["timeout"], 4.0)
         self.assertIs(night["loop"], False)
 
@@ -656,8 +659,8 @@ class Night(unittest.TestCase):
         layers = FakeStackLayers()
         self.assertTrue(app.fire(bar, layers, "star", "#FFFFFFFF", False,
                                  today=date(2026, 12, 26), night=True))
-        self.assertEqual(bar.draws[0][-1]["path"], "night_noel_shooting_star.anim")
-        self.assertEqual(layers.ensured, ["night_noel_shooting_star.anim"])
+        self.assertEqual(bar.draws[0][-1]["path"], "night_shooting_star.anim")
+        self.assertEqual(layers.ensured, ["night_shooting_star.anim"])
 
     def test_a_night_tick_prepares_the_night_event_assets(self):
         bar = Recorder()
@@ -666,11 +669,26 @@ class Night(unittest.TestCase):
         with mock.patch("builtins.print"):
             app.tick(bar, look, layers, "#FFFFFFFF", False,
                      today=date(2026, 12, 26), night=True)
-        self.assertEqual(layers.ensured, ["night_noel_sleigh.anim",
-                                          "night_noel_shooting_star.anim"])
+        self.assertEqual(layers.ensured, ["night_sleigh.anim",
+                                          "night_shooting_star.anim"])
         self.assertTrue(all(element["path"].startswith("night_")
                             for element in bar.draws[0]
                             if element["type"] == "animation"))
+
+    def test_every_night_file_the_app_asks_for_exists(self):
+        # The regression for night_noel_*: derive every night name from the maps
+        # and check the real asset, so a generator/app naming drift fails loudly.
+        names = {app.asset(value, True)
+                 for mapping in (app.STYLES, app.WEATHERS, app.MOONS)
+                 for value in mapping.values()}
+        names |= {app.asset(value, True) for value, _duration in app.EVENTS.values()}
+        self.assertEqual(len(names), 17)
+        for name in sorted(names):
+            path = app.ASSETS / name
+            with self.subTest(name=name):
+                self.assertFalse(name.startswith("night_noel_"))
+                self.assertTrue(path.exists(), f"{name} is missing from assets/")
+                self.assertGreaterEqual(path.stat().st_size, app.MIN_ASSET)
 
     def test_the_dead_helper_is_gone(self):
         self.assertFalse(hasattr(app, "days_to_christmas"))

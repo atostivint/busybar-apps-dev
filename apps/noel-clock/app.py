@@ -65,13 +65,22 @@ MOONS = {
 }
 
 
+DAY_PREFIX = "noel_"
+NIGHT_PREFIX = "night_"
+
+
 def asset(name, night=False):
     """The bar-side filename for one theme asset.
 
-    The night set is the day set with a prefix, so no map needs a second copy:
-    element ids, order, timing and everything else stay the day values.
+    tools/gen_noel.py names the night set by REPLACING the leading "noel_":
+    noel_sky_neige.anim -> night_sky_neige.anim (not night_noel_*). A name that
+    does not start with "noel_" just gets the prefix, so nothing silently maps
+    to an empty name.
     """
-    return "night_" + name if night else name
+    if not night:
+        return name
+    suffix = name[len(DAY_PREFIX):] if name.startswith(DAY_PREFIX) else name
+    return NIGHT_PREFIX + suffix
 
 
 def stack_for(style, weather, moon="full", night=False):
