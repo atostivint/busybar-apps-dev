@@ -305,11 +305,12 @@ def drift_top(x, f, d):
 
 
 def day_drift(d, f):
-    """Day snowdrift overrides [(x, y, rgba)]: white crest, ice-blue shadow band, white base."""
+    """Day snowdrift overrides [(x, y, rgba)]: white crest, ice-blue shadow band, white base.
+    Clamped to y<12 so the static ground hill owns rows 12..15."""
     out = []
     for x in range(W):
         top = int(round(drift_top(x, f, d)))
-        for y in range(max(0, top), H):
+        for y in range(max(0, top), 12):
             depth = y - top
             c = SNOW_WHITE if (depth < 1 or depth >= 3) else SNOW_ICE
             out.append((x, y, (c[0], c[1], c[2], 255)))
@@ -317,7 +318,8 @@ def day_drift(d, f):
 
 
 def night_drift(d, f):
-    """Night snowdrift extras [(x, y, nkey)]; clamped out of the time-glyph and corner bands."""
+    """Night snowdrift extras [(x, y, nkey)]; clamped out of the time-glyph and corner bands,
+    and to y<12 so the static ground hill owns rows 12..15."""
     out = []
     for x in range(W):
         top = int(round(drift_top(x, f, d)))
@@ -325,7 +327,7 @@ def night_drift(d, f):
             top = max(top, 13)  # keep the time glyph (x 18..54, y 3..12) clear
         if 53 <= x <= 70:
             top = max(top, 6)   # keep the corner label (x 53..70, y <= 5) clear
-        for y in range(max(0, top), H):
+        for y in range(max(0, top), 12):
             depth = y - top
             nk = "w" if (depth < 1 or depth >= 3) else "i"
             out.append((x, y, nk))
@@ -439,10 +441,11 @@ def star_overrides(stars, f):
 
 
 def streak_particle(p, f):
-    """Falling 2px diagonal rain streak; vertical wrap-safe velocity."""
+    """Falling 2px diagonal rain streak; vertical wrap-safe velocity. Clamped to y<12 (hill owns the rest)."""
     yu = (p["yu"] + f * 16 * p["k"]) % (H * UNIT)
     gy = yu // UNIT
-    return [(p["x"], gy), (p["x"] + p["dx"], (gy - 1) % H)]
+    pts = [(p["x"], gy), (p["x"] + p["dx"], (gy - 1) % H)]
+    return [(x, y) for x, y in pts if y < 12]
 
 
 def mist_particle(p, f):
@@ -507,14 +510,14 @@ def _claire_stars():
     stars = []
     for i, (x, y) in enumerate(pos):
         kind = "cross" if i in cross else "dot"
-        stars.append((x, y, rng.choice([3, 4, 5, 6, 7]), rng.uniform(0, math.tau), kind, (215, 232, 255), 60, 255))
+        stars.append((x, min(y, 11), rng.choice([3, 4, 5, 6, 7]), rng.uniform(0, math.tau), kind, (215, 232, 255), 60, 255))
     return stars
 
 
 def _aurore_stars():
     pos = [(14, 11), (28, 13), (39, 9), (51, 12), (63, 10), (70, 14), (22, 15), (46, 14)]
     rng = random.Random(20271205)
-    return [(x, y, rng.choice([4, 5, 6, 7]), rng.uniform(0, math.tau), "dot", (185, 205, 245), 50, 180)
+    return [(x, min(y, 11), rng.choice([4, 5, 6, 7]), rng.uniform(0, math.tau), "dot", (185, 205, 245), 50, 180)
             for x, y in pos]
 
 
@@ -529,7 +532,7 @@ def _brouillard_particles():
     rng = random.Random(20271203)
     return [("mist", {
         "xu": rng.randrange(W * UNIT),
-        "y": rng.randrange(12, 16),
+        "y": rng.randrange(8, 12),
         "w": rng.choice([6, 8, 10, 12]),
         "m": rng.choice([-1, 1]),
         "color": (208, 216, 228, rng.choice([110, 130, 150])),
@@ -1061,7 +1064,7 @@ def build_night_nouvelan():
 # ---- night skies (transparent bg, lit elements only in the safe bands) ----
 def _night_stars(seed, positions, nkey="w"):
     rng = random.Random(seed)
-    return [(x, y, rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau), nkey) for x, y in positions]
+    return [(x, min(y, 11), rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau), nkey) for x, y in positions]
 
 
 def _night_rain(seed, count):
@@ -1104,8 +1107,10 @@ def build_night_sky(stars, parts, aurora=False, static=()):
             elif mode == "rain":
                 yu = (p["yu"] + f * 16 * p["k"]) % (H * UNIT)
                 gy = yu // UNIT
-                extra.append((p["x"], gy, p["nkey"]))
-                extra.append((p["x"] + p["dx"], (gy - 1) % H, p["nkey"]))
+                pts = [(p["x"], gy), (p["x"] + p["dx"], (gy - 1) % H)]
+                for xx, yy in pts:
+                    if yy < 12:  # hill owns y 12..15
+                        extra.append((xx, yy, p["nkey"]))
         if aurora:
             f2 = f % FRAMES
             for x in range(18):  # left strip only (corner + digit bands stay clear)
@@ -1246,7 +1251,9 @@ def build_garland():
     for f in range(FRAMES):
         overrides = []
         for (x, y, key), (cycles, phase) in zip(GARLAND, params):
-            if twinkle(f, cycles, phase) >= 0.5:
+            if y >= 13:
+                overrides.append((x, y, PAL[key]))          # bottom strand frozen (always on)
+            elif twinkle(f, cycles, phase) >= 0.5:          # top strand twinkles
                 overrides.append((x, y, PAL[key]))
         frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), None, overrides)))
     return frames
@@ -1264,7 +1271,9 @@ def build_night_garland():
     for f in range(FRAMES):
         extra = []
         for (x, y, key), (cycles, phase) in zip(GARLAND, params):
-            if night_on(f, cycles, phase):
+            if y >= 13:
+                extra.append((x, y, NIGHT_MAP[key]))         # bottom strand frozen (always on)
+            elif night_on(f, cycles, phase):                 # top strand twinkles
                 extra.append((x, y, NIGHT_MAP[key]))
         frames.append(night_canvas(new_grid(), extra=extra))
     return frames
@@ -1494,9 +1503,9 @@ def seam_check():
 
     print("-- part B --")
     print(f"noel_ground_snow: static hill (all 300 frames identical) -> seamless")
-    print(f"noel_garland: seamless (bulb on/off integer-cycles)")
+    print(f"noel_garland: seamless (top bulbs on/off integer-cycles; bottom bulbs frozen)")
     print(f"night_ground_snow: static hill (all 300 frames identical) -> seamless")
-    print(f"night_garland: seamless (bulb on/off integer-cycles)")
+    print(f"night_garland: seamless (top bulbs on/off integer-cycles; bottom bulbs frozen)")
 
 
 def _seam_night(smoke=None, snow=None):
@@ -1546,6 +1555,58 @@ def night_clearance():
         print(f"{name}: max corner={mc} max time-glyph={md}  {'OK' if mc == 0 and md == 0 else '*** VIOLATION ***'}")
 
 
+def _decode_frames_bgra(path, upto):
+    """Decode frames 0..upto of an .anim into BGRA pixel strings (diff frames reconstructed)."""
+    d = Path(path).read_bytes()
+    w, h = d[9], d[10]
+    nframes = struct.unpack("<I", d[30:34])[0]
+    upto = min(upto, nframes - 1)
+    pos = struct.unpack("<I", d[42:46])[0]
+    frames, cur = [], None
+    for _i in range(upto + 1):
+        raw = d[pos:pos + 5]; pos += 5
+        mask_enc = raw[0] >> 4
+        mask_bits = struct.unpack("<H", raw[1:3])[0]
+        nbytes = struct.unpack("<H", raw[3:5])[0]
+        if mask_enc == 0:
+            newframe = cur
+        elif mask_enc == 1:
+            newframe = d[pos:pos + w * h * 4]; pos += w * h * 4
+        else:
+            mlen = (mask_bits + 7) // 8
+            mask = d[pos:pos + mlen]; pos += mlen
+            changed = d[pos:pos + nbytes]; pos += nbytes
+            nf = bytearray(cur if cur is not None else bytes(w * h * 4))
+            ci = 0
+            for bit in range(w * h):
+                if mask[bit // 8] & (128 >> (bit % 8)):
+                    nf[bit * 4:bit * 4 + 4] = changed[ci * 4:ci * 4 + 4]
+                    ci += 1
+            newframe = bytes(nf)
+        frames.append(newframe)
+        cur = newframe
+    return w, h, frames
+
+
+def bottom_band_check():
+    print("== bottom-band static check (frame 0 vs frame 150, lit pixels in x=0..71, y=12..15) ==")
+    total = 0
+    for name, _kind in ASSETS:
+        w, h, frames = _decode_frames_bgra(OUT_DIR / name, 150)
+        j = len(frames) - 1
+        f0, fj = frames[0], frames[j]
+        diff = 0
+        for y in range(12, 16):
+            for x in range(W):
+                i = (y * w + x) * 4
+                if f0[i:i + 4] != fj[i:i + 4]:   # full BGRA incl. alpha
+                    diff += 1
+        total += diff
+        tail = "" if j == 150 else f" (last frame {j})"
+        print(f"{name}: bottom-band diff={diff}{tail}  {'OK' if diff == 0 else '*** CHANGING ***'}")
+    print(f"TOTAL bottom-band differing pixels: {total}")
+
+
 # ---------------------------------------------------------------------------
 # ASCII previews (printed so the art can be reviewed without a device)
 # ---------------------------------------------------------------------------
@@ -1568,6 +1629,9 @@ def main():
         return
     if "--clear-night" in sys.argv:
         night_clearance()
+        return
+    if "--bottom-check" in sys.argv:
+        bottom_band_check()
         return
     if "--list" in sys.argv:
         for name, _kind in ASSETS:
