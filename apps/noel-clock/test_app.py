@@ -11,15 +11,18 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import urllib.error
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import anim
 import app
+import glyphs
 import ha
 
 
@@ -101,7 +104,9 @@ class Scene(unittest.TestCase):
         self.assertEqual([(eid, name) for eid, name, _x, _y in app.stack_for("sapin", "neige")],
                          [("sky", "noel_sky_neige.anim"),
                           ("moon", "noel_moon_full.anim"),
-                          ("scene", "noel_scene_sapin.anim")])
+                          ("scene", "noel_scene_sapin.anim"),
+                          ("ground", "noel_ground_snow.anim"),
+                          ("garland", "noel_garland.anim")])
         self.assertEqual(app.STACK, app.stack_for("sapin", "neige"))
 
     def test_a_new_theme_needs_only_a_map_entry(self):
@@ -187,10 +192,12 @@ class Look(unittest.TestCase):
         self.assertEqual([(eid, name) for eid, name, _x, _y in stack],
                          [("sky", "noel_sky_aurore.anim"),
                           ("moon", "noel_moon_blue.anim"),
-                          ("scene", "noel_scene_sapin.anim")])
-        ids = [e["id"] for e in app.scene({"sky", "moon", "scene"}, "09:41",
-                                          "#FFFFFFFF", stack)]
-        self.assertEqual(ids, ["sky", "moon", "scene", "time"])
+                          ("scene", "noel_scene_sapin.anim"),
+                          ("ground", "noel_ground_snow.anim"),
+                          ("garland", "noel_garland.anim")])
+        ids = [e["id"] for e in app.scene({"sky", "moon", "scene", "ground", "garland"},
+                                          "09:41", "#FFFFFFFF", stack)]
+        self.assertEqual(ids, ["sky", "moon", "scene", "ground", "garland", "time"])
 
     def test_roll_restarts_the_countdown(self):
         clock = FakeClock()
@@ -281,7 +288,7 @@ class LookReal(unittest.TestCase):
 
 
 class FakeLayers:
-    def __init__(self, done=("sky", "moon", "scene")):
+    def __init__(self, done=("sky", "moon", "scene", "ground", "garland")):
         self.done = set(done)
         self.stack = app.STACK
         self.synced = []
@@ -296,6 +303,17 @@ class FakeLayers:
     def ensure(self, name):
         self.ensured.append(name)
         return True
+
+
+class FakeCaps:
+    def __init__(self):
+        self.calls = []
+        self.element = {"id": "snowcaps", "type": "animation",
+                        "path": "snowcaps_0.anim", "x": 0, "y": 0, "loop": False}
+
+    def refresh(self, text):
+        self.calls.append(text)
+        return self.element
 
 
 class Tick(unittest.TestCase):
@@ -326,7 +344,8 @@ class Tick(unittest.TestCase):
         self.assertEqual((look.weather, look.moon), ("blizzard", "crescent"))
         self.assertEqual([name for _id, name, _x, _y in self.layers.stack],
                          ["noel_sky_blizzard.anim", "noel_moon_crescent.anim",
-                          "noel_scene_sapin.anim"])
+                          "noel_scene_sapin.anim", "noel_ground_snow.anim",
+                          "noel_garland.anim"])
 
     def test_reroll_zero_draws_once_a_minute_without_changing_the_look(self):
         with mock.patch("app.random.choice",
@@ -336,6 +355,20 @@ class Tick(unittest.TestCase):
                 self.clock.advance(61)
                 self.assertEqual(len(self.run_tick(look)), 1)
         self.assertEqual((look.weather, look.moon), ("neige", "full"))
+
+    def test_the_caps_ride_in_the_minute_draw(self):
+        bar = Recorder()
+        layers = FakeLayers()
+        caps = FakeCaps()
+        look = app.Look("sapin", "neige", "full", 0, clock=self.clock)
+        with mock.patch("builtins.print"):
+            app.tick(bar, look, layers, "#FFFFFFFF", False,
+                     today=date(2026, 12, 24), caps=caps)
+        self.assertEqual(len(bar.draws), 1, "the overlay cost an extra draw")
+        self.assertEqual(len(caps.calls), 1)
+        self.assertEqual([e["id"] for e in bar.draws[0]],
+                         ["sky", "moon", "scene", "ground", "garland",
+                          "xmas", "time", "snowcaps"])
 
 
 class RerollFlip(unittest.TestCase):
@@ -451,11 +484,11 @@ class Recorder:
 
 
 class FakeStackLayers:
-    def __init__(self, has=True):
+    def __init__(self, has=True, done=("sky", "moon", "scene")):
         self.has = has
         self.ensured = []
         self.stack = app.STACK
-        self.done = {"sky", "moon", "scene"}
+        self.done = set(done)
 
     def sync(self, stack=None):
         if stack is not None:
@@ -500,6 +533,19 @@ class EventDraw(unittest.TestCase):
         self.assertEqual([e["id"] for e in bar.draws[-1]],
                          ["sky", "moon", "scene", "xmas", "time", "sleigh"])
         self.assertIs(bar.draws[-1][-1]["loop"], False)
+
+    def test_ground_garland_caps_and_event_keep_the_full_order(self):
+        bar = Recorder()
+        layers = FakeStackLayers(done=("sky", "moon", "scene", "ground", "garland"))
+        caps = SimpleNamespace(element={"id": "snowcaps", "type": "animation",
+                                        "path": "snowcaps_0.anim",
+                                        "x": 0, "y": 0, "loop": False})
+        with mock.patch("builtins.print"):
+            self.assertTrue(app.fire(bar, layers, "sleigh", "#FFFFFFFF", False,
+                                     today=date(2026, 12, 24), caps=caps))
+        self.assertEqual([e["id"] for e in bar.draws[-1]],
+                         ["sky", "moon", "scene", "ground", "garland",
+                          "xmas", "time", "snowcaps", "sleigh"])
 
     def test_a_missing_asset_skips_the_event_without_a_draw(self):
         bar = Recorder()
@@ -603,7 +649,9 @@ class Styles(unittest.TestCase):
                                   in app.stack_for(style, "neige", "full")],
                                  [("sky", "noel_sky_neige.anim"),
                                   ("moon", "noel_moon_full.anim"),
-                                  ("scene", name)])
+                                  ("scene", name),
+                                  ("ground", "noel_ground_snow.anim"),
+                                  ("garland", "noel_garland.anim")])
 
     def test_the_scene_id_keeps_its_place_whatever_the_style(self):
         ids = [e["id"] for e in app.scene({"sky", "moon", "scene"}, "09:41",
@@ -634,10 +682,13 @@ class Night(unittest.TestCase):
         self.assertEqual([name for _id, name, _x, _y in night],
                          ["night_sky_aurore.anim",
                           "night_moon_blue.anim",
-                          "night_scene_village.anim"])
+                          "night_scene_village.anim",
+                          "night_ground_snow.anim",
+                          "night_garland.anim"])
         self.assertEqual([name for _id, name, _x, _y in day],
                          ["noel_sky_aurore.anim", "noel_moon_blue.anim",
-                          "noel_scene_village.anim"])
+                          "noel_scene_village.anim", "noel_ground_snow.anim",
+                          "noel_garland.anim"])
 
     def test_a_look_at_night_keeps_the_prefix_across_a_reroll(self):
         look = app.Look("sapin", "neige", "full", 0, clock=FakeClock(), night=True)
@@ -692,6 +743,175 @@ class Night(unittest.TestCase):
 
     def test_the_dead_helper_is_gone(self):
         self.assertFalse(hasattr(app, "days_to_christmas"))
+
+
+class Glyphs(unittest.TestCase):
+    def test_the_eleven_masks_are_present_and_sane(self):
+        self.assertEqual(sorted(glyphs.GLYPHS), sorted("0123456789:"))
+        for char, (advance, ox, oy, width, height, rows) in glyphs.GLYPHS.items():
+            with self.subTest(char=char):
+                self.assertGreater(advance, 0)
+                self.assertGreater(width, 0)
+                self.assertGreater(height, 0)
+                self.assertEqual(len(rows), height)
+                self.assertTrue(any(rows))
+                self.assertLess(max(rows), 1 << width)
+                self.assertGreaterEqual(ox, 0)
+                self.assertGreaterEqual(oy, 0)
+
+    def test_the_widest_time_lands_on_the_measured_band(self):
+        lit = glyphs.layout("88:88")
+        xs = [x for x, _y in lit]
+        ys = [y for _x, y in lit]
+        self.assertEqual((min(xs), max(xs)), (18, 51))
+        self.assertEqual((min(ys), max(ys)), (3, 12))
+
+    def test_caps_sit_on_the_top_column_of_lit_glyphs_only(self):
+        caps, frost = glyphs.caps_and_frost("12:34")
+        lit = glyphs.layout("12:34")
+        self.assertTrue(caps)
+        for x, y in caps:
+            with self.subTest(pixel=(x, y)):
+                self.assertIn((x, y), lit)
+                self.assertEqual(y, min(py for px, py in lit if px == x))
+                self.assertTrue(glyphs.BAND_X[0] <= x <= glyphs.BAND_X[1])
+                self.assertTrue(glyphs.BAND_Y[0] <= y <= glyphs.BAND_Y[1])
+        for x, y in frost:
+            with self.subTest(pixel=(x, y)):
+                self.assertIn((x, y), lit)
+                self.assertTrue(glyphs.BAND_Y[0] <= y <= glyphs.BAND_Y[1])
+
+    def test_the_overlay_is_transparent_outside_caps_and_frost(self):
+        caps, frost = glyphs.caps_and_frost("12:34")
+        frame = glyphs.frames("12:34", count=4)[0]
+        self.assertEqual(len(frame), glyphs.WIDTH * glyphs.HEIGHT * 4)
+        for y in range(glyphs.HEIGHT):
+            for x in range(glyphs.WIDTH):
+                alpha = frame[(y * glyphs.WIDTH + x) * 4 + 3]
+                if (x, y) in caps:
+                    self.assertEqual(alpha, 255)
+                elif (x, y) in frost:
+                    self.assertGreater(alpha, 0)
+                else:
+                    self.assertEqual(alpha, 0)
+
+    def test_the_frost_shimmers(self):
+        frames = glyphs.frames("12:34", count=8)
+        x, y = next(iter(glyphs.caps_and_frost("12:34")[1]))
+        index = (y * glyphs.WIDTH + x) * 4 + 3
+        self.assertGreater(len({frame[index] for frame in frames}), 1)
+
+
+class Bootstrap(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.assets = Path(temporary.name)
+        self.reported = []
+
+    def write(self, name, size=app.MIN_ASSET):
+        (self.assets / name).write_bytes(b"\0" * size)
+
+    def report(self, message):
+        self.reported.append(message)
+
+    def runner(self, calls, result=None, error=None):
+        def run(args, cwd=None):
+            calls.append((args, cwd))
+            if error is not None:
+                raise error
+            return SimpleNamespace(returncode=0 if result is None else result)
+        return run
+
+    def test_everything_present_runs_nothing(self):
+        self.write("noel_sky_neige.anim")
+        calls = []
+        self.assertFalse(app.bootstrap_assets(["noel_sky_neige.anim"],
+                                              assets=self.assets,
+                                              runner=self.runner(calls),
+                                              report=self.report))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.reported, [])
+
+    def test_a_missing_asset_runs_the_vendored_generator_once(self):
+        calls = []
+        self.assertTrue(app.bootstrap_assets(["noel_ground_snow.anim"],
+                                             assets=self.assets,
+                                             runner=self.runner(calls),
+                                             report=self.report))
+        self.assertEqual(len(calls), 1)
+        args, cwd = calls[0]
+        self.assertEqual(args[0], sys.executable)
+        self.assertTrue(args[1].endswith("gen_noel.py"))
+        self.assertEqual(cwd, str(Path(app.__file__).resolve().parent))
+        self.assertIn("running gen_noel.py", self.reported[0])
+
+    def test_an_undersized_asset_counts_as_missing(self):
+        self.write("noel_garland.anim", app.MIN_ASSET - 1)
+        calls = []
+        self.assertTrue(app.bootstrap_assets(["noel_garland.anim"],
+                                             assets=self.assets,
+                                             runner=self.runner(calls),
+                                             report=self.report))
+        self.assertEqual(len(calls), 1)
+
+    def test_a_failed_generator_is_reported_not_raised(self):
+        calls = []
+        self.assertFalse(app.bootstrap_assets(["noel_sky_neige.anim"],
+                                              assets=self.assets,
+                                              runner=self.runner(calls, result=2),
+                                              report=self.report))
+        self.assertIn("failed (exit 2)", self.reported[-1])
+        self.assertFalse(app.bootstrap_assets(["noel_sky_neige.anim"],
+                                              assets=self.assets,
+                                              runner=self.runner(calls, error=OSError("no")),
+                                              report=self.report))
+        self.assertIn("could not start", self.reported[-1])
+
+
+class SnowcapsOverlay(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+        class Bar:
+            def __init__(self):
+                self.uploaded = []
+
+            def upload(self, path, name):
+                self.uploaded.append(name)
+
+        self.bar = Bar()
+
+    def test_one_overlay_per_minute_under_alternating_names(self):
+        caps = app.Snowcaps(self.bar, directory=self.directory)
+        first = caps.refresh("12:34")
+        self.assertEqual((first["id"], first["path"], first["loop"],
+                          first["x"], first["y"]),
+                         ("snowcaps", "snowcaps_0.anim", False, 0, 0))
+        self.assertEqual(self.bar.uploaded, ["snowcaps_0.anim"])
+        self.assertTrue((self.directory / "snowcaps_0.anim").exists())
+        frames, fps = anim_header(self.directory / "snowcaps_0.anim")
+        self.assertEqual(frames, glyphs.FRAMES)
+        self.assertEqual(fps, glyphs.FPS)
+
+        self.assertIs(caps.refresh("12:34"), first)
+        self.assertEqual(self.bar.uploaded, ["snowcaps_0.anim"],
+                         "the same minute regenerated the overlay")
+
+        second = caps.refresh("12:35")
+        self.assertEqual(second["path"], "snowcaps_1.anim")
+        self.assertEqual(self.bar.uploaded, ["snowcaps_0.anim", "snowcaps_1.anim"])
+
+    def test_a_failed_upload_skips_the_overlay_without_crashing(self):
+        class Broken:
+            def upload(self, path, name):
+                raise anim.BarError("HTTP 508")
+
+        caps = app.Snowcaps(Broken(), directory=self.directory)
+        self.assertIsNone(caps.refresh("12:34"))
+        self.assertIsNone(caps.element)
 
 
 class Upload(unittest.TestCase):

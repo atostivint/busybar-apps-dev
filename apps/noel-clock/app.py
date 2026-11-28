@@ -29,12 +29,14 @@ from __future__ import annotations
 import argparse
 import random
 import signal
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import anim
+import glyphs
 import ha
 
 APP = "noel-clock"
@@ -63,6 +65,11 @@ MOONS = {
     "crescent": "noel_moon_crescent.anim",
     "blue": "noel_moon_blue.anim",
 }
+
+# Two fixed layers that sit above the scene and below the corner: a snow ground
+# band and a garland strung across the scene.
+GROUND = "noel_ground_snow.anim"
+GARLAND = "noel_garland.anim"
 
 
 DAY_PREFIX = "noel_"
@@ -93,6 +100,8 @@ def stack_for(style, weather, moon="full", night=False):
         ("sky", asset(WEATHERS[weather], night), 0, 0),
         ("moon", asset(MOONS[moon], night), 0, 0),
         ("scene", asset(STYLES[style], night), 0, 0),
+        ("ground", asset(GROUND, night), 0, 0),
+        ("garland", asset(GARLAND, night), 0, 0),
     )
 
 
@@ -486,8 +495,87 @@ class Events:
             self.due.pop(eid, None)
 
 
+def required_assets(stack, night=False):
+    """Every asset this configuration asks for: the stack layers and both events."""
+    return ([name for _eid, name, _x, _y in stack]
+            + [asset(name, night) for name, _duration in EVENTS.values()])
+
+
+def _ready(path):
+    try:
+        return path.stat().st_size >= MIN_ASSET
+    except OSError:
+        return False
+
+
+def bootstrap_assets(names, assets=ASSETS, runner=subprocess.run, report=print):
+    """Generate the art once if this install is missing any of it. -> True if it ran.
+
+    A flat k3s install carries only the app's own files, so assets/ can be
+    absent: the vendored generator next to app.py rebuilds it, which keeps the
+    library stamp honest (nothing is copied into the pod by hand). A failure is
+    not fatal: the time still draws and every minute retries the missing layer.
+    """
+    assets = Path(assets)
+    missing = [name for name in names if not _ready(assets / name)]
+    if not missing:
+        return False
+    generator = Path(__file__).resolve().parent / "gen_noel.py"
+    report(f"missing assets ({', '.join(sorted(missing))}): running {generator.name}")
+    try:
+        result = runner([sys.executable, str(generator)], cwd=str(generator.parent))
+    except OSError as exc:
+        report(f"{generator.name} could not start: {exc}; drawing without the art")
+        return False
+    if result.returncode != 0:
+        report(f"{generator.name} failed (exit {result.returncode}); "
+               "drawing without the art")
+        return False
+    report(f"{generator.name} done")
+    return True
+
+
+class Snowcaps:
+    """White caps and icy frost drawn over the digits.
+
+    Built from the embedded glyph masks (glyphs.py), never from /api/screen: one
+    overlay animation per minute change, written under two alternating names
+    (the bar locks the file it plays) and uploaded before the regular draw, so
+    the overlay rides in that same full-scene draw.
+    """
+
+    def __init__(self, bar, directory=ASSETS):
+        self.bar = bar
+        self.directory = Path(directory)
+        self.text = None
+        self.element = None
+        self._turn = 0
+
+    def refresh(self, text):
+        """The overlay element for `text`, or None if it could not be built."""
+        if text == self.text:
+            return self.element
+        name = f"snowcaps_{self._turn % 2}.anim"
+        self._turn += 1
+        self.text = text
+        self.element = None
+        path = self.directory / name
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            anim.write_anim(path, glyphs.frames(text), glyphs.WIDTH,
+                            glyphs.HEIGHT, glyphs.FPS)
+            self.bar.upload(path, name)
+        except (OSError, KeyError, anim.BarError) as exc:
+            print(f"snowcaps: {exc}; overlay skipped this minute",
+                  file=sys.stderr, flush=True)
+            return None
+        self.element = {"id": "snowcaps", "type": "animation", "path": name,
+                        "x": 0, "y": 0, "loop": False}
+        return self.element
+
+
 def draw_scene(bar, uploaded, color, hour12, stack=STACK, patience=BUSY_WAIT * 3,
-               countdown=None, extras=()):
+               countdown=None, overlay=None, extras=(), text=None):
     """Post the whole scene.
 
     A 409 means another app owns the screen: worth retrying for `patience`
@@ -499,8 +587,11 @@ def draw_scene(bar, uploaded, color, hour12, stack=STACK, patience=BUSY_WAIT * 3
     offline = 0
     while True:
         try:
-            elements = scene(uploaded, clock_text(datetime.now(), hour12),
-                             color, stack, countdown) + list(extras)
+            element_text = text if text is not None else clock_text(datetime.now(), hour12)
+            elements = scene(uploaded, element_text, color, stack, countdown)
+            if overlay:
+                elements.append(overlay)     # on the digits, under the events
+            elements.extend(extras)
             state = bar.draw(elements)
         except anim.BarError as exc:
             print(f"draw failed: {exc}", file=sys.stderr, flush=True)
@@ -524,11 +615,12 @@ def draw_scene(bar, uploaded, color, hour12, stack=STACK, patience=BUSY_WAIT * 3
         time.sleep(BUSY_WAIT)
 
 
-def tick(bar, look, layers, color, hour12, today=None, night=False):
+def tick(bar, look, layers, color, hour12, today=None, night=False, caps=None):
     """One minute boundary: re-roll if due, upload whatever is new, draw once.
 
     The reroll is evaluated here, immediately before the redraw the minute costs
-    anyway, so it can never post a draw of its own.
+    anyway, so it can never post a draw of its own. The caps overlay is rebuilt
+    here too and rides in the same draw.
     """
     if look.due():
         look.roll()
@@ -536,26 +628,32 @@ def tick(bar, look, layers, color, hour12, today=None, night=False):
     layers.sync(look.stack())
     for name, _duration in EVENTS.values():
         layers.ensure(asset(name, night))   # a late event asset joins without a restart
-    countdown = countdown_element(today if today is not None else datetime.now())
+    moment = datetime.now()
+    text = clock_text(moment, hour12)
+    countdown = countdown_element(today if today is not None else moment)
+    overlay = caps.refresh(text) if caps else None
     draw_scene(bar, layers.done, color, hour12, stack=layers.stack,
-               countdown=countdown)
+               countdown=countdown, overlay=overlay, text=text)
 
 
-def fire(bar, layers, eid, color, hour12, today=None, night=False):
+def fire(bar, layers, eid, color, hour12, today=None, night=False, caps=None):
     """Draw the whole scene once with one one-shot animation on top. -> bool.
 
     The asset is uploaded at most once (ensure); a missing or half-written file
     skips the event instead of drawing a broken frame, and the schedule simply
-    moves on.
+    moves on. The current minute's caps overlay is reused, not rebuilt.
     """
     name, _duration = EVENTS[eid]
     if not layers.ensure(asset(name, night)):
         print(f"{eid}: assets/{asset(name, night)} is not ready, event skipped",
               file=sys.stderr, flush=True)
         return False
-    countdown = countdown_element(today if today is not None else datetime.now())
+    moment = datetime.now()
+    text = clock_text(moment, hour12)
+    countdown = countdown_element(today if today is not None else moment)
     return draw_scene(bar, layers.done, color, hour12, stack=layers.stack,
-                      countdown=countdown, extras=[event_element(eid, night)])
+                      countdown=countdown, overlay=(caps.element if caps else None),
+                      extras=[event_element(eid, night)], text=text)
 
 
 def seconds_to_next_minute():
@@ -572,6 +670,7 @@ def main(argv=None):
                 home=ha.config(args.ha_url, args.ha_token, args.ha_weather_entity),
                 night=args.night)
     layers = Layers(bar, look.stack())
+    caps = Snowcaps(bar)
     events = Events({"sleigh": (args.sleigh_min, args.sleigh_max),
                      "star": (args.star_min, args.star_max)})
     print(f"noel-clock: host={bar.base} priority={args.priority} style={args.style} "
@@ -582,6 +681,8 @@ def main(argv=None):
         # The manager hard-kills apps on Windows, so `finally` never runs there:
         # start every run by wiping whatever the previous one left on the bar.
         bar.clear()
+        # A flat k3s install has no assets/: build them once, before the first draw.
+        bootstrap_assets(required_assets(look.stack(), args.night))
         minute_at = time.monotonic()   # first pass draws at once: the bar is blank
         while True:
             now = time.monotonic()
@@ -591,11 +692,13 @@ def main(argv=None):
                 time.sleep(wake - now)
             now = time.monotonic()
             if now >= minute_at - 0.001:
-                tick(bar, look, layers, args.color, args.hour12, night=args.night)
+                tick(bar, look, layers, args.color, args.hour12,
+                     night=args.night, caps=caps)
                 minute_at = time.monotonic() + seconds_to_next_minute()
                 now = time.monotonic()
             for eid in events.ready(now):
-                fire(bar, layers, eid, args.color, args.hour12, night=args.night)
+                fire(bar, layers, eid, args.color, args.hour12,
+                     night=args.night, caps=caps)
                 events.after(eid, time.monotonic())
     except (KeyboardInterrupt, SystemExit):
         pass
