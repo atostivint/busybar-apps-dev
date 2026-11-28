@@ -670,21 +670,57 @@ def build_sleigh():
 
 
 def build_shooting_star():
-    """30 frames = 1.5 s @ 20 fps, one shot, bright star + fading trail, diagonal."""
+    """60 frames = 3 s @ 20 fps, one shot: an opaque 3-px head dragging a tapered
+    streak diagonally across the display, then burning out.
+
+    The old 30-frame version was a lone 1-px head with an alpha 27..192 trail, which
+    the firmware blended into the scene and read as nothing on the bar. Here the head
+    is 3 px of warm white at full alpha and the 8-step trail starts near-opaque
+    (255 -> 120) before a gentle fade whose floor is 60, so every frame carries a
+    ~8..11 px streak instead of isolated specks. The trail is seeded 8 steps before
+    frame 0, so the streak is already lit when it enters at the top-right corner.
+    """
+    N = 8                          # trail steps (past head positions)
+    HEAD = 3                       # head width in px
+    HEAD_C = (255, 246, 210)       # warm white core
+    TRAIL_C = (255, 232, 168)      # warm gold tail
+    # alpha per trail step, newest first: near-opaque behind the head, then a gentle
+    # fade that never drops below 60 before the burn-out frames.
+    TRAIL_A = (255, 205, 155, 115, 100, 85, 72, 60)
+
+    def pos(f):
+        """Path sample: enters the top-right corner, leaves at the bottom-left."""
+        t = f / 59.0
+        return 70.0 - 67.0 * t, 2.0 + 12.0 * t
+
+    samples = [pos(f) for f in range(-N, 60)]
     frames = []
-    history = []
-    N = 7  # trail length (past head positions)
-    for f in range(30):
-        hx = 70.0 - 2.0 * f
-        hy = 1.0 + (14.0 * f / 29.0)
-        head = (int(round(hx)), int(round(hy)))
-        fade = 1.0 if f < 23 else max(0.0, (29 - f) / 7.0)  # burn out over last frames
-        overrides = [(head[0], head[1], (255, 238, 180, int(255 * fade)))]
-        for i, (tx, ty) in enumerate(history):
-            a = int(220 * (1 - (i + 1) / (N + 1)) * fade)
-            overrides.append((tx, ty, (255, 238, 180, a)))
-        history.insert(0, head)
-        history = history[:N]
+    for f in range(60):
+        k = f + N                                  # head index in `samples`
+        fade = 1.0 if f < 52 else max(0.0, (59 - f) / 8.0)   # burn out over the last 8
+        hx, hy = samples[k]
+        hx, hy = int(round(hx)), int(round(hy))
+        tail = {}
+        for j in range(N):
+            # Rasterise each tail step as a segment down to the next sample, so the
+            # 1.14 px/frame step never leaves a 1-px hole between two positions.
+            ax, ay = samples[k - j]
+            bx, by = samples[k - 1 - j]
+            ax, ay = int(round(ax)), int(round(ay))
+            bx, by = int(round(bx)), int(round(by))
+            n = max(abs(bx - ax), abs(by - ay))
+            a = int(round(TRAIL_A[j] * fade))
+            for t in range(n + 1):
+                px = ax if n == 0 else int(round(ax + (bx - ax) * t / n))
+                py = ay if n == 0 else int(round(ay + (by - ay) * t / n))
+                p = py * W + px
+                if 0 <= px < W and 0 <= py < H and a > tail.get(p, -1):
+                    tail[p] = a
+        overrides = [(p % W, p // W,
+                      (TRAIL_C[0], TRAIL_C[1], TRAIL_C[2], a)) for p, a in tail.items()]
+        for d in range(HEAD):                      # fully opaque 3-px head, drawn last
+            overrides.append((hx + d - 1, hy,
+                              (HEAD_C[0], HEAD_C[1], HEAD_C[2], int(round(255 * fade)))))
         frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), None, overrides)))
     return frames
 
@@ -1196,20 +1232,59 @@ def build_night_sleigh():
 
 
 def build_night_shooting_star():
+    """60 frames = 3 s @ 20 fps, one shot: the night twin of build_shooting_star().
+
+    Same path, 3-px head and connected streak as the day star, so --night no longer
+    cuts the event in half now that the app holds 3.0 s for both modes. Night layers
+    must stay opaque and on-palette, so the tail tapers by LENGTH and by stepping down
+    palette brightness (white -> gold -> red -> coal) instead of by a partial alpha: the
+    last 8 frames shorten the tail and walk the head down the same ladder, so the star
+    is gone on frame 59 exactly like the day one.
+
+    Only keys whose every channel is >= 80 are used (w, o, r, e), so the streak obeys
+    both the palette rule (max(channel) >= MIN_LIT) and the stricter min-channel reading;
+    that costs the orange/ember steps (n min 60, k min 58) but keeps the taper monotone.
+    """
+    N = 8                                              # trail steps
+    HEAD = 3                                           # head width in px
+    TAIL = ("o", "o", "r", "r", "e", "e", "e", "e")    # newest -> oldest, dimmer
+    LADDER = ("w", "o", "r", "e")                      # head burn-out, brightest first
+    BURN = 52                                          # first burn-out frame
+
+    def pos(f):
+        """Same path as the day star: enters top-right, leaves bottom-left."""
+        t = f / 59.0
+        return 70.0 - 67.0 * t, 2.0 + 12.0 * t
+
+    samples = [pos(f) for f in range(-N, 60)]
     frames = []
-    history = []
-    N = 5
-    for f in range(30):
-        hx = 70.0 - 2.0 * f
-        hy = 1.0 + (14.0 * f / 29.0)
-        head = (int(round(hx)), int(round(hy)))
-        extra = []
-        if f < 26:  # burn out: absent after frame 25
-            extra.append((head[0], head[1], "w"))
-            for tx, ty in history:
-                extra.append((tx, ty, "o"))
-        history.insert(0, head)
-        history = history[:N]
+    for f in range(60):
+        k = f + N
+        drop = 0 if f < BURN else (f - BURN + 1)       # 1..8 across the burn-out
+        if drop >= 8:                                  # frame 59: fully gone
+            frames.append(night_canvas(new_grid()))
+            continue
+        head_key = LADDER[min(len(LADDER) - 1, (drop + 1) // 2)]
+        tail = {}
+        for j in range(N - drop):
+            # Same segment rasterisation as the day star: no 1-px holes.
+            ax, ay = samples[k - j]
+            bx, by = samples[k - 1 - j]
+            ax, ay = int(round(ax)), int(round(ay))
+            bx, by = int(round(bx)), int(round(by))
+            n = max(abs(bx - ax), abs(by - ay))
+            for t in range(n + 1):
+                px = ax if n == 0 else int(round(ax + (bx - ax) * t / n))
+                py = ay if n == 0 else int(round(ay + (by - ay) * t / n))
+                if 0 <= px < W and 0 <= py < H:
+                    p = py * W + px
+                    if j < tail.get(p, N):             # brightest step wins
+                        tail[p] = j
+        extra = [(p % W, p // W, TAIL[j]) for p, j in tail.items()]
+        hx, hy = samples[k]
+        hx, hy = int(round(hx)), int(round(hy))
+        for d in range(HEAD):                          # 3-px head, drawn last
+            extra.append((hx + d - 1, hy, head_key))
         frames.append(night_canvas(new_grid(), extra=extra))
     return frames
 

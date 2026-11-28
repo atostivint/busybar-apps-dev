@@ -520,7 +520,7 @@ class EventDraw(unittest.TestCase):
         self.assertTrue(app.fire(bar, FakeStackLayers(), "star", "#FFFFFFFF", False,
                                  today=date(2026, 12, 26)))
         self.assertEqual(bar.draws[0][-1]["path"], "noel_shooting_star.anim")
-        self.assertEqual(bar.draws[0][-1]["timeout"], 2.5)
+        self.assertEqual(bar.draws[0][-1]["timeout"], 4.0)
 
     def test_the_whole_scene_coexists_in_order(self):
         bar = Recorder()

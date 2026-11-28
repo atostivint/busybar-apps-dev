@@ -149,7 +149,7 @@ OFFLINE_TRIES = 2          # then wait for the next minute: nothing changes soon
 # seconds, drawn uniformly after each event; a max of 0 disables that event.
 EVENTS = {
     "sleigh": ("noel_sleigh.anim", 3.0),
-    "star": ("noel_shooting_star.anim", 1.5),
+    "star": ("noel_shooting_star.anim", 3.0),
 }
 DEFAULT_WINDOWS = {"sleigh": (60.0, 180.0), "star": (20.0, 90.0)}
 
