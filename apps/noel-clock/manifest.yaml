@@ -1,0 +1,8 @@
+name: Noel Clock
+author: elekt
+description: Warm gold time in one of five winter scenes (fir tree, chalet, snowman, village, new year) under one of six winter skies (snow, blizzard, clear night, aurora, freezing fog, light rain) and one of four moons. The free corner counts J-nn down to Christmas, shows NOEL, then N-nn to the new year and the year itself. --night swaps in the night_* art for the bar's lowest brightness. Sky and moon are re-rolled every hour, or read from Home Assistant and the local lunar phase. Firmware-played .anim layers, redrawn once a minute.
+tags:
+  - clock
+  - christmas
+  - winter
+  - animation
