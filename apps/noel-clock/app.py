@@ -91,15 +91,15 @@ def asset(name, night=False):
     return NIGHT_PREFIX + suffix
 
 
-def stack_for(style, weather, moon="full", night=False):
+def stack_for(style, weather, night=False):
     """The layer stack, bottom of the display first: (element id, .anim file, x, y).
 
-    Every layer is a full-frame 72x16 asset, so they all sit at the origin; the
-    offset is there for the day one of them becomes a smaller sprite.
+    Every layer is a full-frame 72x16 asset, so they all sit at the origin. The
+    moon layer was dropped: the scenes carry their own sky, and its asset only
+    cost an upload.
     """
     return (
         ("sky", asset(WEATHERS[weather], night), 0, 0),
-        ("moon", asset(MOONS[moon], night), 0, 0),
         ("scene", asset(STYLES[style], night), 0, 0),
         ("ground", asset(GROUND, night), 0, 0),
         ("garland", asset(GARLAND, night), 0, 0),
@@ -176,11 +176,58 @@ def parse_color(value):
     return "#" + digits
 
 
+def parse_hhmm(value):
+    """'HH:MM' -> minutes since midnight (the night window is stored that way)."""
+    text = value.strip()
+    try:
+        hours, minutes = (int(part) for part in text.split(":"))
+    except (ValueError, TypeError):
+        raise argparse.ArgumentTypeError(f"expected HH:MM, got {value!r}") from None
+    if not (0 <= hours <= 23 and 0 <= minutes <= 59):
+        raise argparse.ArgumentTypeError(f"expected HH:MM, got {value!r}")
+    return hours * 60 + minutes
+
+
+def format_hhmm(minutes):
+    """Minutes since midnight -> 'HH:MM' for a log line."""
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def night_at(moment):
+    """The local wall-clock minutes the night decision is based on."""
+    return moment.hour * 60 + moment.minute
+
+
+def in_night_window(minutes, start, end):
+    """True inside [start, end); a window that crosses midnight wraps. Equal ends
+    never match, so --night-from 21:00 --night-to 21:00 means 'never'."""
+    if start == end:
+        return False
+    if start < end:
+        return start <= minutes < end
+    return minutes >= start or minutes < end
+
+
+def resolve_night(mode, start, end, moment):
+    """True when the night_* art should be used at `moment` (local time).
+
+    auto follows the --night-from/--night-to window; on/off are explicit, and
+    true/false are accepted so the existing k3s variation keeps starting. This
+    is read once at startup and once per minute tick, never between.
+    """
+    mode = str(mode).strip().lower()
+    if mode in ("on", "true"):
+        return True
+    if mode in ("off", "false"):
+        return False
+    return in_night_window(night_at(moment), start, end)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="noel-clock",
         description="Warm gold clock over a fir tree under one of six winter skies "
-                    "and four moons, on the BUSY Bar 72x16 display.")
+                    "on the BUSY Bar 72x16 display, with automatic day/night art.")
     parser.add_argument("--host", default="10.0.4.20",
                         help="bar address, or the manager's (default: %(default)s)")
     parser.add_argument("--priority", type=int, default=50,
@@ -190,8 +237,18 @@ def build_parser():
                         help="time colour, RRGGBB or RRGGBBAA (default: #FFD27AFF)")
     parser.add_argument("--hour12", action="store_true",
                         help="12-hour clock without a leading zero (7:05)")
-    parser.add_argument("--night", action="store_true",
-                        help="use the night_* art, for the bar's lowest brightness")
+    parser.add_argument("--night", nargs="?", const="on", default="auto",
+                        type=lambda value: str(value).strip().lower(),
+                        choices=["auto", "on", "off", "true", "false"],
+                        help="night art: auto follows the window below; on/off force it; "
+                             "a bare --night means on, true/false are legacy aliases "
+                             "(default: %(default)s)")
+    parser.add_argument("--night-from", type=parse_hhmm, default=parse_hhmm("21:00"),
+                        metavar="HH:MM",
+                        help="auto night window start, local time (default: 21:00)")
+    parser.add_argument("--night-to", type=parse_hhmm, default=parse_hhmm("07:00"),
+                        metavar="HH:MM",
+                        help="auto night window end, local time (default: 07:00)")
     parser.add_argument("--style", default="sapin", choices=sorted(STYLES),
                         help="scene style; only the third layer changes "
                              "(default: %(default)s)")
@@ -201,10 +258,10 @@ def build_parser():
                              "to read it from Home Assistant (default: %(default)s)")
     parser.add_argument("--moon", default="random",
                         choices=sorted(MOONS) + ["random", "real"],
-                        help="moon, 'random' for a new draw at every reroll, or 'real' "
-                             "for the local lunar phase (default: %(default)s)")
+                        help="deprecated and ignored: the moon layer was removed; "
+                             "accepted so existing variations still start")
     parser.add_argument("--reroll", type=float, default=60.0, metavar="MINUTES",
-                        help="minutes between a new weather/moon; 0 keeps them "
+                        help="minutes between a new sky; 0 keeps it "
                              "for the whole run (default: %(default)s)")
     parser.add_argument("--ha-url", default=None,
                         help="Home Assistant base URL for --weather real, else $HA_URL")
@@ -363,8 +420,14 @@ class Look:
         self.chosen_at = self.clock()
 
     def stack(self):
-        """The stack for the current choices; sky, moon and scene keep their order."""
-        return stack_for(self.style, self.weather, self.moon, self.night)
+        """The stack for the current choices; sky, scene, ground and garland keep
+        their order. The moon is no longer drawn (--moon is accepted and ignored)."""
+        return stack_for(self.style, self.weather, self.night)
+
+    def use_night(self, night):
+        """Switch the night set. Only called from the minute tick, so a day/night
+        change never costs a draw of its own."""
+        self.night = bool(night)
 
 
 class Layers:
@@ -667,23 +730,25 @@ def main(argv=None):
     bar = anim.Bar(args.host, APP, priority=args.priority)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
+    night = resolve_night(args.night, args.night_from, args.night_to, datetime.now())
     look = Look(args.style, args.weather, args.moon, args.reroll,
                 home=ha.config(args.ha_url, args.ha_token, args.ha_weather_entity),
-                night=args.night)
+                night=night)
     layers = Layers(bar, look.stack())
     caps = Snowcaps(bar)
     events = Events({"sleigh": (args.sleigh_min, args.sleigh_max),
                      "star": (args.star_min, args.star_max)})
     print(f"noel-clock: host={bar.base} priority={args.priority} style={args.style} "
-          f"weather={look.weather} ({args.weather}) moon={look.moon} ({args.moon}) "
-          f"reroll={args.reroll:g} min night={'on' if args.night else 'off'} "
+          f"weather={look.weather} ({args.weather}) reroll={args.reroll:g} min "
+          f"night={args.night}->{'on' if night else 'off'} "
+          f"({format_hhmm(args.night_from)}-{format_hhmm(args.night_to)}) "
           f"time={'12h' if args.hour12 else '24h'}", flush=True)
     try:
         # The manager hard-kills apps on Windows, so `finally` never runs there:
         # start every run by wiping whatever the previous one left on the bar.
         bar.clear()
         # A flat k3s install has no assets/: build them once, before the first draw.
-        bootstrap_assets(required_assets(look.stack(), args.night))
+        bootstrap_assets(required_assets(look.stack(), night))
         minute_at = time.monotonic()   # first pass draws at once: the bar is blank
         while True:
             now = time.monotonic()
@@ -693,13 +758,19 @@ def main(argv=None):
                 time.sleep(wake - now)
             now = time.monotonic()
             if now >= minute_at - 0.001:
+                resolved = resolve_night(args.night, args.night_from, args.night_to,
+                                         datetime.now())
+                if resolved != look.night:
+                    look.use_night(resolved)
+                    print(f"night: {args.night} -> {'on' if resolved else 'off'}",
+                          flush=True)
                 tick(bar, look, layers, args.color, args.hour12,
-                     night=args.night, caps=caps)
+                     night=resolved, caps=caps)
                 minute_at = time.monotonic() + seconds_to_next_minute()
                 now = time.monotonic()
             for eid in events.ready(now):
                 fire(bar, layers, eid, args.color, args.hour12,
-                     night=args.night, caps=caps)
+                     night=look.night, caps=caps)
                 events.after(eid, time.monotonic())
     except (KeyboardInterrupt, SystemExit):
         pass

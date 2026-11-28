@@ -111,27 +111,76 @@ OUT_DIR = HERE / "assets"
 UNIT = 300  # fixed-point: 1 px == UNIT units (velocities become integers/frame)
 
 # ---------------------------------------------------------------------------
-# Rounded outer corners (2-px staircase radius): these 12 pixels are forced to
-# alpha 0 in EVERY frame of EVERY asset, so the display has soft rounded corners.
+# Graded rounded outer corners (radius ~3). A static mask baked into every frame
+# of every asset (frame-independent, so seams and the static bottom band hold),
+# modelled on the catalog app `app.mrlunev.net_traffic`: the extreme corner pixel
+# is absent, a first inner ring is dim, a second inner ring is mid, then normal
+# art — a soft rounded rectangle instead of the old hard 2-px alpha-0 chamfer.
+# Day expresses the grade as partial alpha (70 / 170) over the art colour; night
+# stays alpha {0,255} and replaces the two inner rings with palette shades
+# (coal grey "e", stone grey "c") and the extreme corner with alpha 0.
 # ---------------------------------------------------------------------------
-CORNER_MASK = (
-    (0, 0), (1, 0), (0, 1),        # top-left
-    (71, 0), (70, 0), (71, 1),     # top-right
-    (0, 15), (1, 15), (0, 14),     # bottom-left
-    (71, 15), (70, 15), (71, 14),  # bottom-right
-)
 
 
-def apply_corner_mask(frames):
-    """Bake the rounded-corner mask into frames (alpha 0 / fully absent at the 12 corners)."""
-    masked = []
+def _corner_grade(dx, dy):
+    """0 = absent, 1 = dim ring, 2 = mid ring, 3 = normal (radial distance^2)."""
+    r2 = dx * dx + dy * dy
+    if r2 == 0:
+        return 0
+    if r2 <= 2:
+        return 1
+    if r2 <= 5:
+        return 2
+    return 3
+
+
+def _corner_entries():
+    """(x, y, grade) for the 8 graded pixels of each of the four corners (grade < 3)."""
+    corners = ((0, 0, 1, 1), (W - 1, 0, -1, 1), (0, H - 1, 1, -1), (W - 1, H - 1, -1, -1))
+    out = []
+    for cx, cy, sx, sy in corners:
+        for dy in range(3):
+            for dx in range(3):
+                g = _corner_grade(dx, dy)
+                if g < 3:
+                    out.append((cx + sx * dx, cy + sy * dy, g))
+    return out
+
+
+CORNER_ENTRIES = _corner_entries()
+
+
+def apply_corner_mask(frames, night, graded=True):
+    """Bake the graded rounded-corner mask into frames (BGRA8888, alpha at +3).
+
+    Day (graded): partial alpha 0 / 70 / 170 over the existing art colour.
+    Night: alpha stays in {0,255} and on-palette — the dim/mid rings replace the art
+    colour with a palette shade (`e` coal grey / `c` stone grey) and the extreme
+    corner is set to alpha 0. Shade rings only touch already-lit pixels, so nothing
+    new is ever painted into the reserved corner-label band.
+    `graded=False` (one-shot events) removes only the extreme corner (a no-op, since
+    the star/sleigh never reach it), so their pixels stay fully opaque.
+    """
+    if night:
+        shades = {1: "e", 2: "c"}          # palette keys (coal grey / stone grey)
+    else:
+        shades = {1: 70, 2: 170}           # partial-alpha grades
+    out = []
     for fr in frames:
         buf = bytearray(fr)
-        for x, y in CORNER_MASK:
+        for x, y, g in CORNER_ENTRIES:
             i = (y * W + x) * 4
-            buf[i:i + 4] = b"\x00\x00\x00\x00"
-        masked.append(bytes(buf))
-    return masked
+            if g == 0:
+                buf[i:i + 4] = b"\x00\x00\x00\x00"          # extreme corner: absent
+            elif graded:
+                if night:
+                    if buf[i + 3] == 255:                    # shade only lit pixels
+                        c = NIGHT_PAL[shades[g]]
+                        buf[i:i + 4] = bytes((c[2], c[1], c[0], 255))  # BGRA
+                elif buf[i + 3] > 0:
+                    buf[i + 3] = int(round(buf[i + 3] * shades[g] / 255))
+        out.append(bytes(buf))
+    return out
 
 # ---------------------------------------------------------------------------
 # Palette: char -> (r, g, b, a)
@@ -1506,7 +1555,11 @@ def verify():
             blit(grid, TREE, TREE_X, TREE_Y)
             bb = bbox_of(grid)
         elif kind in ("oneshot", "scene-anim"):
-            bb = union_bbox(apply_corner_mask(BUILDERS[name]()))
+            built = BUILDERS[name]()
+            if name.startswith("night_"):
+                built = [rgba_to_bgra(f) for f in built]
+            bb = union_bbox(apply_corner_mask(built, name.startswith("night_"),
+                                              graded=(kind != "oneshot")))
         else:
             bb = (0, 0, W - 1, H - 1)  # sky: full-frame opaque background
         print(f"{name}: magic={magic} w={w} h={h} fps={fps} frames={frames} bytes={len(data)} bbox={bb}")
@@ -1739,7 +1792,8 @@ def main():
         if name.startswith("night_"):
             night_assert(frames)                    # built-in assertion (opaque/on-palette/>=MIN_LIT)
             frames = [rgba_to_bgra(f) for f in frames]
-        frames = apply_corner_mask(frames)          # rounded outer corners (alpha 0) on every asset
+        frames = apply_corner_mask(frames, name.startswith("night_"),
+                                   graded=(_kind != "oneshot"))   # graded rounded corners
         assert all(len(f) == W * H * 4 for f in frames), name
         path = OUT_DIR / name
         write_anim(path, frames, W, H, FPS)

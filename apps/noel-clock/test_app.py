@@ -79,8 +79,8 @@ class ClockText(unittest.TestCase):
 
 class Scene(unittest.TestCase):
     def test_time_is_the_last_element(self):
-        elements = app.scene({"sky", "moon", "scene"}, "09:41", "#FFD27AFF")
-        self.assertEqual([e["id"] for e in elements], ["sky", "moon", "scene", "time"])
+        elements = app.scene({"sky", "scene"}, "09:41", "#FFD27AFF")
+        self.assertEqual([e["id"] for e in elements], ["sky", "scene", "time"])
         self.assertEqual(elements[-1]["type"], "text")
         self.assertEqual(elements[-1]["text"], "09:41")
 
@@ -91,9 +91,14 @@ class Scene(unittest.TestCase):
                           "x": 0, "y": 0, "loop": True})
 
     def test_a_missing_layer_is_skipped_without_reordering(self):
-        # no sky uploaded: moon stays below scene, the time stays last
-        elements = app.scene({"scene", "moon"}, "09:41", "#FFD27AFF")
-        self.assertEqual([e["id"] for e in elements], ["moon", "scene", "time"])
+        # no sky uploaded: the scene stays below ground/garland, time stays last
+        elements = app.scene({"scene", "ground"}, "09:41", "#FFD27AFF")
+        self.assertEqual([e["id"] for e in elements], ["scene", "ground", "time"])
+
+    def test_the_moon_layer_is_gone(self):
+        self.assertEqual([eid for eid, _name, _x, _y in app.STACK],
+                         ["sky", "scene", "ground", "garland"])
+        self.assertNotIn("moon", [eid for eid, _name, _x, _y in app.STACK])
 
     def test_nothing_uploaded_leaves_the_time_alone(self):
         elements = app.scene(set(), "1:05", "#FFFFFFFF")
@@ -103,7 +108,6 @@ class Scene(unittest.TestCase):
     def test_style_and_weather_choose_the_assets(self):
         self.assertEqual([(eid, name) for eid, name, _x, _y in app.stack_for("sapin", "neige")],
                          [("sky", "noel_sky_neige.anim"),
-                          ("moon", "noel_moon_full.anim"),
                           ("scene", "noel_scene_sapin.anim"),
                           ("ground", "noel_ground_snow.anim"),
                           ("garland", "noel_garland.anim")])
@@ -187,17 +191,16 @@ class Look(unittest.TestCase):
             clock.advance(0.2)
             self.assertTrue(look.due())
 
-    def test_stack_follows_the_choices_in_sky_moon_scene_order(self):
+    def test_stack_follows_the_choices_in_sky_scene_order(self):
         stack = app.Look("sapin", "aurore", "blue", 0, clock=FakeClock()).stack()
         self.assertEqual([(eid, name) for eid, name, _x, _y in stack],
                          [("sky", "noel_sky_aurore.anim"),
-                          ("moon", "noel_moon_blue.anim"),
                           ("scene", "noel_scene_sapin.anim"),
                           ("ground", "noel_ground_snow.anim"),
                           ("garland", "noel_garland.anim")])
-        ids = [e["id"] for e in app.scene({"sky", "moon", "scene", "ground", "garland"},
+        ids = [e["id"] for e in app.scene({"sky", "scene", "ground", "garland"},
                                           "09:41", "#FFFFFFFF", stack)]
-        self.assertEqual(ids, ["sky", "moon", "scene", "ground", "garland", "time"])
+        self.assertEqual(ids, ["sky", "scene", "ground", "garland", "time"])
 
     def test_roll_restarts_the_countdown(self):
         clock = FakeClock()
@@ -288,7 +291,7 @@ class LookReal(unittest.TestCase):
 
 
 class FakeLayers:
-    def __init__(self, done=("sky", "moon", "scene", "ground", "garland")):
+    def __init__(self, done=("sky", "scene", "ground", "garland")):
         self.done = set(done)
         self.stack = app.STACK
         self.synced = []
@@ -343,9 +346,8 @@ class Tick(unittest.TestCase):
             self.assertEqual(len(self.run_tick(look)), 1)
         self.assertEqual((look.weather, look.moon), ("blizzard", "crescent"))
         self.assertEqual([name for _id, name, _x, _y in self.layers.stack],
-                         ["noel_sky_blizzard.anim", "noel_moon_crescent.anim",
-                          "noel_scene_sapin.anim", "noel_ground_snow.anim",
-                          "noel_garland.anim"])
+                         ["noel_sky_blizzard.anim", "noel_scene_sapin.anim",
+                          "noel_ground_snow.anim", "noel_garland.anim"])
 
     def test_reroll_zero_draws_once_a_minute_without_changing_the_look(self):
         with mock.patch("app.random.choice",
@@ -367,14 +369,14 @@ class Tick(unittest.TestCase):
         self.assertEqual(len(bar.draws), 1, "the overlay cost an extra draw")
         self.assertEqual(len(caps.calls), 1)
         self.assertEqual([e["id"] for e in bar.draws[0]],
-                         ["sky", "moon", "scene", "ground", "garland",
+                         ["sky", "scene", "ground", "garland",
                           "xmas", "time", "snowcaps"])
 
 
 class RerollFlip(unittest.TestCase):
-    """MINOR: a reroll flips the drawn moon path in the same single draw."""
+    """A reroll flips the drawn sky path in the same single draw."""
 
-    def test_a_reroll_flips_the_drawn_moon_path_in_one_shot(self):
+    def test_a_reroll_flips_the_drawn_sky_path_in_one_shot(self):
         class Bar:
             def __init__(self):
                 self.uploads = []
@@ -389,30 +391,31 @@ class RerollFlip(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             assets = Path(temporary)
-            for name in ("noel_sky_neige.anim", "noel_moon_full.anim",
-                         "noel_moon_crescent.anim", "noel_scene_sapin.anim"):
+            for name in ("noel_sky_neige.anim", "noel_sky_blizzard.anim",
+                         "noel_scene_sapin.anim", "noel_ground_snow.anim",
+                         "noel_garland.anim"):
                 (assets / name).write_bytes(b"\0" * app.MIN_ASSET)
             clock = FakeClock()
             bar = Bar()
             with mock.patch.object(app, "ASSETS", assets), \
-                 mock.patch("app.random.choice", side_effect=["full", "crescent"]), \
+                 mock.patch("app.random.choice", side_effect=["neige", "blizzard"]), \
                  mock.patch("builtins.print"):
-                layers = app.Layers(bar, app.stack_for("sapin", "neige", "full"))
-                look = app.Look("sapin", "neige", "random", 0.01, clock=clock)
-                self.assertEqual(look.moon, "full")
+                layers = app.Layers(bar, app.stack_for("sapin", "neige"))
+                look = app.Look("sapin", "random", "full", 0.01, clock=clock)
+                self.assertEqual(look.weather, "neige")
                 app.tick(bar, look, layers, "#FFFFFFFF", False, today=date(2026, 11, 28))
                 clock.advance(1.0)      # past 0.01 min = 0.6 s
                 app.tick(bar, look, layers, "#FFFFFFFF", False, today=date(2026, 11, 28))
 
-        def moon_path(elements):
-            return next(e["path"] for e in elements if e["id"] == "moon")
+        def sky_path(elements):
+            return next(e["path"] for e in elements if e["id"] == "sky")
 
         self.assertEqual(len(bar.draws), 2, "the reroll cost more than the minute's draw")
         self.assertEqual([e["id"] for e in bar.draws[1]],
-                         ["sky", "moon", "scene", "xmas", "time"])
-        self.assertEqual(moon_path(bar.draws[0]), "noel_moon_full.anim")
-        self.assertEqual(moon_path(bar.draws[1]), "noel_moon_crescent.anim")
-        self.assertIn("noel_moon_crescent.anim", bar.uploads)
+                         ["sky", "scene", "ground", "garland", "xmas", "time"])
+        self.assertEqual(sky_path(bar.draws[0]), "noel_sky_neige.anim")
+        self.assertEqual(sky_path(bar.draws[1]), "noel_sky_blizzard.anim")
+        self.assertIn("noel_sky_blizzard.anim", bar.uploads)
 
 
 class StubBar(anim.Bar):
@@ -484,7 +487,7 @@ class Recorder:
 
 
 class FakeStackLayers:
-    def __init__(self, has=True, done=("sky", "moon", "scene")):
+    def __init__(self, has=True, done=("sky", "scene")):
         self.has = has
         self.ensured = []
         self.stack = app.STACK
@@ -508,7 +511,7 @@ class EventDraw(unittest.TestCase):
                                  today=date(2026, 12, 26)))
         self.assertEqual(len(bar.draws), 1)
         self.assertEqual([e["id"] for e in bar.draws[0]],
-                         ["sky", "moon", "scene", "xmas", "time", "sleigh"])
+                         ["sky", "scene", "xmas", "time", "sleigh"])
         self.assertEqual(bar.draws[0][-1],
                          {"id": "sleigh", "type": "animation",
                           "path": "noel_sleigh.anim", "x": 0, "y": 0,
@@ -531,12 +534,12 @@ class EventDraw(unittest.TestCase):
             app.fire(bar, layers, "sleigh", "#FFFFFFFF", False,
                      today=date(2026, 12, 24))
         self.assertEqual([e["id"] for e in bar.draws[-1]],
-                         ["sky", "moon", "scene", "xmas", "time", "sleigh"])
+                         ["sky", "scene", "xmas", "time", "sleigh"])
         self.assertIs(bar.draws[-1][-1]["loop"], False)
 
     def test_ground_garland_caps_and_event_keep_the_full_order(self):
         bar = Recorder()
-        layers = FakeStackLayers(done=("sky", "moon", "scene", "ground", "garland"))
+        layers = FakeStackLayers(done=("sky", "scene", "ground", "garland"))
         caps = SimpleNamespace(element={"id": "snowcaps", "type": "animation",
                                         "path": "snowcaps_0.anim",
                                         "x": 0, "y": 0, "loop": False})
@@ -544,7 +547,7 @@ class EventDraw(unittest.TestCase):
             self.assertTrue(app.fire(bar, layers, "sleigh", "#FFFFFFFF", False,
                                      today=date(2026, 12, 24), caps=caps))
         self.assertEqual([e["id"] for e in bar.draws[-1]],
-                         ["sky", "moon", "scene", "ground", "garland",
+                         ["sky", "scene", "ground", "garland",
                           "xmas", "time", "snowcaps", "sleigh"])
 
     def test_a_missing_asset_skips_the_event_without_a_draw(self):
@@ -653,18 +656,17 @@ class Styles(unittest.TestCase):
         for style, name in app.STYLES.items():
             with self.subTest(style=style):
                 self.assertEqual([(eid, path) for eid, path, _x, _y
-                                  in app.stack_for(style, "neige", "full")],
+                                  in app.stack_for(style, "neige")],
                                  [("sky", "noel_sky_neige.anim"),
-                                  ("moon", "noel_moon_full.anim"),
                                   ("scene", name),
                                   ("ground", "noel_ground_snow.anim"),
                                   ("garland", "noel_garland.anim")])
 
     def test_the_scene_id_keeps_its_place_whatever_the_style(self):
-        ids = [e["id"] for e in app.scene({"sky", "moon", "scene"}, "09:41",
+        ids = [e["id"] for e in app.scene({"sky", "scene"}, "09:41",
                                           "#FFD27AFF",
-                                          stack=app.stack_for("village", "neige", "full"))]
-        self.assertEqual(ids, ["sky", "moon", "scene", "time"])
+                                          stack=app.stack_for("village", "neige"))]
+        self.assertEqual(ids, ["sky", "scene", "time"])
 
 
 class Night(unittest.TestCase):
@@ -675,25 +677,25 @@ class Night(unittest.TestCase):
         self.assertEqual(app.asset("other.anim", True), "night_other.anim")
 
     def test_every_map_value_has_a_night_twin(self):
-        for name in (tuple(app.STYLES.values()) + tuple(app.WEATHERS.values())
-                     + tuple(app.MOONS.values())):
+        # The moon map is still around for the deprecated --moon, but no longer
+        # drawn, so only the maps that reach the bar are checked here.
+        for name in tuple(app.STYLES.values()) + tuple(app.WEATHERS.values()):
             with self.subTest(name=name):
                 self.assertEqual(app.asset(name, True),
                                  "night_" + name[len("noel_"):])
                 self.assertNotIn("night_noel_", app.asset(name, True))
 
     def test_the_night_stack_keeps_ids_and_order(self):
-        day = app.stack_for("village", "aurore", "blue")
-        night = app.stack_for("village", "aurore", "blue", night=True)
+        day = app.stack_for("village", "aurore")
+        night = app.stack_for("village", "aurore", night=True)
         self.assertEqual([eid for eid, *_ in night], [eid for eid, *_ in day])
         self.assertEqual([name for _id, name, _x, _y in night],
                          ["night_sky_aurore.anim",
-                          "night_moon_blue.anim",
                           "night_scene_village.anim",
                           "night_ground_snow.anim",
                           "night_garland.anim"])
         self.assertEqual([name for _id, name, _x, _y in day],
-                         ["noel_sky_aurore.anim", "noel_moon_blue.anim",
+                         ["noel_sky_aurore.anim",
                           "noel_scene_village.anim", "noel_ground_snow.anim",
                           "noel_garland.anim"])
 
@@ -734,13 +736,15 @@ class Night(unittest.TestCase):
                             if element["type"] == "animation"))
 
     def test_every_night_file_the_app_asks_for_exists(self):
-        # The regression for night_noel_*: derive every night name from the maps
-        # and check the real asset, so a generator/app naming drift fails loudly.
+        # The regression for night_noel_*: derive every night name the bar can be
+        # asked for and check the real asset, so a naming drift fails loudly.
         names = {app.asset(value, True)
-                 for mapping in (app.STYLES, app.WEATHERS, app.MOONS)
+                 for mapping in (app.STYLES, app.WEATHERS)
                  for value in mapping.values()}
+        names |= {app.asset(app.GROUND, True), app.asset(app.GARLAND, True)}
         names |= {app.asset(value, True) for value, _duration in app.EVENTS.values()}
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 15)
+        self.assertNotIn("night_moon_full.anim", names)   # the moon layer is gone
         for name in sorted(names):
             path = app.ASSETS / name
             with self.subTest(name=name):
@@ -750,6 +754,68 @@ class Night(unittest.TestCase):
 
     def test_the_dead_helper_is_gone(self):
         self.assertFalse(hasattr(app, "days_to_christmas"))
+
+    def test_use_night_switches_the_stack(self):
+        look = app.Look("sapin", "neige", "full", 0, clock=FakeClock())
+        self.assertEqual(look.stack()[0][1], "noel_sky_neige.anim")
+        look.use_night(True)
+        self.assertEqual(look.stack()[0][1], "night_sky_neige.anim")
+        look.use_night(False)
+        self.assertEqual(look.stack()[0][1], "noel_sky_neige.anim")
+
+    def test_required_assets_never_ask_for_a_moon(self):
+        names = app.required_assets(app.stack_for("sapin", "neige"), night=True)
+        self.assertEqual(len(names), 6)      # 4 layers + the 2 events
+        self.assertFalse(any("moon" in name for name in names))
+
+
+class NightMode(unittest.TestCase):
+    def at(self, hour, minute=0):
+        return datetime(2026, 12, 24, hour, minute)
+
+    def test_auto_follows_the_wrapped_window(self):
+        start, end = 21 * 60, 7 * 60
+        self.assertFalse(app.resolve_night("auto", start, end, self.at(12, 0)))
+        self.assertTrue(app.resolve_night("auto", start, end, self.at(21, 0)))
+        self.assertTrue(app.resolve_night("auto", start, end, self.at(23, 59)))
+        self.assertTrue(app.resolve_night("auto", start, end, self.at(0, 0)))
+        self.assertTrue(app.resolve_night("auto", start, end, self.at(6, 59)))
+        self.assertFalse(app.resolve_night("auto", start, end, self.at(7, 0)))
+
+    def test_auto_follows_a_same_day_window(self):
+        start, end = 20 * 60, 22 * 60
+        self.assertFalse(app.resolve_night("auto", start, end, self.at(19, 59)))
+        self.assertTrue(app.resolve_night("auto", start, end, self.at(20, 0)))
+        self.assertFalse(app.resolve_night("auto", start, end, self.at(22, 0)))
+
+    def test_equal_ends_never_match(self):
+        self.assertFalse(app.in_night_window(21 * 60, 21 * 60, 21 * 60))
+
+    def test_on_off_and_the_legacy_aliases_ignore_the_clock(self):
+        for mode in ("on", "true", "ON", "True"):
+            with self.subTest(mode=mode):
+                self.assertTrue(app.resolve_night(mode, 0, 0, self.at(12)))
+        for mode in ("off", "false", "OFF", "False"):
+            with self.subTest(mode=mode):
+                self.assertFalse(app.resolve_night(mode, 21 * 60, 7 * 60,
+                                                   self.at(23)))
+
+    def test_the_bare_legacy_flag_means_on(self):
+        # The manager renders a `true` variation as the flag with no value.
+        parser = app.build_parser()
+        self.assertEqual(parser.parse_args([]).night, "auto")
+        self.assertEqual(parser.parse_args(["--night"]).night, "on")
+        self.assertEqual(parser.parse_args(["--night", "false"]).night, "false")
+        self.assertEqual(parser.parse_args(["--night", "AUTO"]).night, "auto")
+
+    def test_hhmm_parsing(self):
+        self.assertEqual(app.parse_hhmm("21:00"), 21 * 60)
+        self.assertEqual(app.parse_hhmm(" 07:05 "), 7 * 60 + 5)
+        self.assertEqual(app.format_hhmm(7 * 60 + 5), "07:05")
+        for bad in ("24:00", "7", "aa:bb", "12:60"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    app.parse_hhmm(bad)
 
 
 class Glyphs(unittest.TestCase):
@@ -1059,19 +1125,18 @@ class LayersSync(unittest.TestCase):
         self.assertEqual(layers.done, {"sky"})
 
     def test_a_reroll_uploads_only_the_files_that_changed(self):
-        for name in ("noel_sky_neige.anim", "noel_moon_full.anim",
-                     "noel_scene_sapin.anim", "noel_sky_blizzard.anim",
-                     "noel_moon_crescent.anim"):
+        for name in ("noel_sky_neige.anim", "noel_scene_sapin.anim",
+                     "noel_ground_snow.anim", "noel_garland.anim",
+                     "noel_sky_blizzard.anim"):
             self.write(name, app.MIN_ASSET)
-        layers = app.Layers(self.bar, app.stack_for("sapin", "neige", "full"))
+        layers = app.Layers(self.bar, app.stack_for("sapin", "neige"))
         self.sync(layers)
         self.assertEqual(self.bar.uploaded,
-                         ["noel_sky_neige.anim", "noel_moon_full.anim",
-                          "noel_scene_sapin.anim"])
-        self.sync(layers, app.stack_for("sapin", "blizzard", "crescent"))
-        self.assertEqual(self.bar.uploaded[3:],
-                         ["noel_sky_blizzard.anim", "noel_moon_crescent.anim"])
-        self.assertEqual(layers.done, {"sky", "moon", "scene"})
+                         ["noel_sky_neige.anim", "noel_scene_sapin.anim",
+                          "noel_ground_snow.anim", "noel_garland.anim"])
+        self.sync(layers, app.stack_for("sapin", "blizzard"))
+        self.assertEqual(self.bar.uploaded[4:], ["noel_sky_blizzard.anim"])
+        self.assertEqual(layers.done, {"sky", "scene", "ground", "garland"})
 
 
 class Help(unittest.TestCase):
@@ -1087,13 +1152,20 @@ class Help(unittest.TestCase):
         self.assertEqual(options["reroll"].default, 60.0)
         self.assertEqual(options["style"].choices, sorted(app.STYLES))
         self.assertEqual(options["style"].default, "sapin")
-        self.assertIs(options["night"].default, False)
+        self.assertEqual(options["night"].default, "auto")
+        self.assertEqual(options["night"].choices,
+                         ["auto", "on", "off", "true", "false"])
+        self.assertEqual(options["night_from"].default, 21 * 60)
+        self.assertEqual(options["night_to"].default, 7 * 60)
         text = parser.format_help()
         for name in (tuple(app.STYLES) + tuple(app.WEATHERS) + tuple(app.MOONS)
                      + ("random", "real")):
             with self.subTest(name=name):
                 self.assertIn(name, text)
         self.assertIn("--night", text)
+        self.assertIn("--night-from", text)
+        self.assertIn("--night-to", text)
+        self.assertIn("deprecated", text)      # --moon is accepted but ignored
         self.assertIn("--ha-weather-entity", text)
         self.assertIn("--ha-url", text)
         self.assertIn("--ha-token", text)
@@ -1155,6 +1227,28 @@ class HAMapping(unittest.TestCase):
 
     def test_aurora_never_comes_from_the_weather(self):
         self.assertNotIn("aurore", set(ha.CONDITIONS.values()))
+
+    def test_wind_alone_is_enough_for_a_blizzard(self):
+        wind = {"wind_speed": 50, "wind_speed_unit": "km/h"}
+        for state in ("sunny", "rainy", "cloudy", "windy"):
+            with self.subTest(state=state):
+                self.assertEqual(ha.condition_sky(state, wind), "blizzard")
+
+    def test_a_measured_precipitation_keeps_the_rain(self):
+        attrs = {"wind_speed": 50, "precipitation": 1.5,
+                 "precipitation_unit": "mm"}
+        self.assertEqual(ha.condition_sky("rainy", attrs), "pluie")
+        self.assertEqual(ha.condition_sky("clear-night", attrs), "claire")
+
+    def test_wind_below_the_threshold_changes_nothing(self):
+        attrs = {"wind_speed": 10, "wind_speed_unit": "m/s"}   # 36 km/h
+        self.assertEqual(ha.condition_sky("sunny", attrs), "claire")
+        self.assertEqual(ha.condition_sky("rainy", attrs), "pluie")
+
+    def test_snow_keeps_its_own_split(self):
+        self.assertEqual(ha.condition_sky("snowy", {"wind_speed": 50}), "blizzard")
+        self.assertEqual(ha.condition_sky("snowy", {"precipitation": 3}), "blizzard")
+        self.assertEqual(ha.condition_sky("snowy", {}), "neige")
 
 
 class HAConfig(unittest.TestCase):

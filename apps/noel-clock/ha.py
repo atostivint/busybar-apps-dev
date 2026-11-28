@@ -110,13 +110,26 @@ def weather_state(cfg, timeout=TIMEOUT_S):
 
 
 def condition_sky(state, attributes=None):
-    """HA weather state -> a sky name, or None when it has no honest equivalent."""
+    """HA weather state -> a sky name, or None when it has no honest equivalent.
+
+    Snow splits into neige/blizzard on wind or heavy precipitation (unchanged).
+    Any other state also becomes a blizzard when the wind alone reaches the
+    threshold and HA reports no precipitation amount: wind-only is enough for
+    the blizzard art by decision, while a measured rainfall stays pluie.
+    """
     if not isinstance(state, str):
         return None
+    attributes = attributes or {}
     sky = CONDITIONS.get(state.strip().lower())
-    if sky != "neige":
-        return sky
-    return "blizzard" if _blizzard(attributes or {}) else "neige"
+    if sky is None:
+        return None
+    if sky == "neige":
+        return "blizzard" if _blizzard(attributes) else "neige"
+    wind = _wind_kmh(attributes)
+    if (wind is not None and wind >= BLIZZARD_WIND_KMH
+            and _number(attributes.get("precipitation")) is None):
+        return "blizzard"
+    return sky
 
 
 def _number(value):
@@ -126,12 +139,19 @@ def _number(value):
         return None
 
 
-def _blizzard(attributes):
+def _wind_kmh(attributes):
+    """wind_speed converted to km/h with the entity's own unit, or None."""
     wind = _number(attributes.get("wind_speed"))
-    if wind is not None:
-        unit = str(attributes.get("wind_speed_unit") or "km/h").strip().lower()
-        if wind * WIND_KMH.get(unit, 1.0) >= BLIZZARD_WIND_KMH:
-            return True
+    if wind is None:
+        return None
+    unit = str(attributes.get("wind_speed_unit") or "km/h").strip().lower()
+    return wind * WIND_KMH.get(unit, 1.0)
+
+
+def _blizzard(attributes):
+    wind = _wind_kmh(attributes)
+    if wind is not None and wind >= BLIZZARD_WIND_KMH:
+        return True
     precip = _number(attributes.get("precipitation"))
     if precip is not None:
         unit = str(attributes.get("precipitation_unit") or "mm").strip().lower()
