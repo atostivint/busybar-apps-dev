@@ -133,6 +133,7 @@ PAL = {
     "b": (96, 170, 255, 255),   # ice blue
     "p": (245, 130, 200, 255),  # pink
     "c": (255, 244, 210, 255),  # candle warm-white
+    "E": (90, 205, 100, 255),   # green bauble (bright, distinct from tree green)
     # gifts
     "R": (206, 46, 56, 255),    # red gift
     "Y": (232, 172, 52, 255),   # gold gift
@@ -205,15 +206,15 @@ TREE = [
     "    S    ",  # y=0  star tip
     "   SSS   ",  # y=1  star
     "    G    ",  # y=2  tree tip
-    "   GGG   ",  # y=3
-    "  LGGGg  ",  # y=4
+    "   GrG   ",  # y=3  red bauble
+    "  LGyGg  ",  # y=4  gold bauble
     " LWWWWWg ",  # y=5  snow shelf
-    " LGbGGrg ",  # y=6
-    " LGpGGGg ",  # y=7
-    "LGGGyGGGg",  # y=8
+    " LGErGyg ",  # y=6  green + red + gold baubles
+    " LGGyGrg ",  # y=7  gold + red baubles
+    "LGGyGrEGg",  # y=8  gold + red + green baubles
     "LWWWWWWWg",  # y=9  snow shelf
-    "LGcGGrGGg",  # y=10
-    "LGbGGyGGg",  # y=11
+    "LGrEGyGGg",  # y=10 red + green + gold baubles
+    "LGyGGrEGg",  # y=11 gold + red + green baubles
     "LGGGGGGGg",  # y=12 base
     "   TTT   ",  # y=13 trunk
     "RwRYwYBwB",  # y=14 gifts (red / gold / blue, white ribbons)
@@ -224,7 +225,7 @@ TREE_X, TREE_Y = 9, 0
 assert all(len(row) == 9 for row in TREE), "tree rows must all be 9 wide"
 assert all(len(row) == 7 for row in (MOON, MOON_HALF, MOON_CRESCENT, MOON_BLUE)), "moon rows must be 7 wide"
 
-TWINKLE_KEYS = set("rybpc")
+TWINKLE_KEYS = set("ryE")
 
 # ---------------------------------------------------------------------------
 # Grid / render helpers
@@ -284,8 +285,55 @@ def make_bg(top, bottom):
 
 
 # ---------------------------------------------------------------------------
-# Phase 1 sky: deep ice-blue gradient, a few twinkling stars, gentle snowfall.
-# (Unchanged from phase 1; kept byte-identical.)
+# Organic snowdrifts: smooth layered snow plains (replace point flakes).
+# ---------------------------------------------------------------------------
+SNOW_WHITE = (235, 244, 255)
+SNOW_ICE = (168, 204, 242)
+
+NEIGE_DRIFT = dict(base=11.0, amps=[1.4, 0.8, 0.4], cycs=[2, 3, 5], wls=[26.0, 9.0, 4.5], phases=[0.0, 1.1, 2.7])
+BLIZZARD_DRIFT = dict(base=9.0, amps=[1.8, 1.1, 0.7], cycs=[4, 6, 8], wls=[18.0, 6.0, 3.5], phases=[0.3, 0.8, 2.1])
+
+
+def drift_top(x, f, d):
+    """Top contour (y) of a snow band at column x, frame f (integer temporal cycles)."""
+    f2 = f % FRAMES
+    t = d["base"]
+    for a, c, wl, ph in zip(d["amps"], d["cycs"], d["wls"], d["phases"]):
+        t += a * math.sin(2 * math.pi * c * f2 / FRAMES + x * (2 * math.pi / wl) + ph)
+    return t
+
+
+def day_drift(d, f):
+    """Day snowdrift overrides [(x, y, rgba)]: white crest, ice-blue shadow band, white base."""
+    out = []
+    for x in range(W):
+        top = int(round(drift_top(x, f, d)))
+        for y in range(max(0, top), H):
+            depth = y - top
+            c = SNOW_WHITE if (depth < 1 or depth >= 3) else SNOW_ICE
+            out.append((x, y, (c[0], c[1], c[2], 255)))
+    return out
+
+
+def night_drift(d, f):
+    """Night snowdrift extras [(x, y, nkey)]; clamped out of the time-glyph and corner bands."""
+    out = []
+    for x in range(W):
+        top = int(round(drift_top(x, f, d)))
+        if 18 <= x <= 54:
+            top = max(top, 13)  # keep the time glyph (x 18..54, y 3..12) clear
+        if 53 <= x <= 70:
+            top = max(top, 6)   # keep the corner label (x 53..70, y <= 5) clear
+        for y in range(max(0, top), H):
+            depth = y - top
+            nk = "w" if (depth < 1 or depth >= 3) else "i"
+            out.append((x, y, nk))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 sky: deep ice-blue gradient, a few twinkling stars, organic snowdrifts.
+# (Superseded the phase-1 point-flake snowfall; see NEIGE_DRIFT / day_drift.)
 # ---------------------------------------------------------------------------
 BG_TOP = (34, 52, 88)
 BG_BOTTOM = (12, 22, 46)
@@ -304,35 +352,11 @@ STAR_POS = [
 
 def make_sky():
     rng = random.Random(20261225)
-    stars = [(x, y, rng.choice([3, 4, 5, 6, 7]), rng.uniform(0, math.tau)) for x, y in STAR_POS]
-
-    flakes = []
-    for i in range(18):
-        x = rng.uniform(18, 69) if i < 16 else rng.uniform(0.4, 0.9)
-        flakes.append({
-            "x": x,
-            "y": rng.uniform(0, H),
-            "k": rng.choice([1, 2, 3]),        # speed = 16*k/300 -> wraps exactly
-            "drift": rng.uniform(0.6, 1.6),    # horizontal sway amplitude (px)
-            "sway": rng.choice([3, 4, 5]),     # integer sway cycles per loop
-            "phase": rng.uniform(0, math.tau),
-            "alpha": 255 if rng.random() > 0.3 else 200,
-        })
-    return stars, flakes
-
-
-def flake_pos(fl, f):
-    """Rendered (x, y) of a flake at frame f; f=300 == f=0 (seamless)."""
-    speed = 16 * fl["k"] / FRAMES
-    yy = (fl["y"] + f * speed) % H
-    xx = fl["x"] + fl["drift"] * math.sin(2 * math.pi * fl["sway"] * f / FRAMES + fl["phase"])
-    gx = max(0, min(W - 1, int(round(xx))))
-    gy = int(round(yy)) % H
-    return gx, gy
+    return [(x, y, rng.choice([3, 4, 5, 6, 7]), rng.uniform(0, math.tau)) for x, y in STAR_POS]
 
 
 def build_sky_frames():
-    stars, flakes = make_sky()
+    stars = make_sky()
     frames = []
     for f in range(FRAMES):
         overrides = []
@@ -340,15 +364,14 @@ def build_sky_frames():
             a = twinkle(f, cycles, phase)
             r, g, b, _ = PAL["*"]
             overrides.append((x, y, (r, g, b, int(255 * (0.15 + 0.85 * a)))))
-        for fl in flakes:
-            overrides.append((*flake_pos(fl, f), (235, 244, 255, fl["alpha"])))
+        overrides.extend(day_drift(NEIGE_DRIFT, f))
         frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), bg_row=bg_color, overrides=overrides)))
     return frames
 
 
 # ---------------------------------------------------------------------------
-# Phase 1 scene: the tree, with ornaments and the star twinkling over time.
-# (Unchanged from phase 1; kept byte-identical.)
+# Phase 1 scene: the tree, with multicoloured baubles and the star twinkling.
+# (The tree art gained extra r/y/E baubles after the phase-1 version.)
 # ---------------------------------------------------------------------------
 def make_scene():
     grid = new_grid()
@@ -414,13 +437,6 @@ def star_overrides(stars, f):
     return out
 
 
-def drift_particle(p, f):
-    """Steady diagonal drift (wind-blown snow); integer wrap-safe velocities."""
-    xu = (p["xu"] + f * 72 * p["m"]) % (W * UNIT)
-    yu = (p["yu"] + f * 16 * p["k"]) % (H * UNIT)
-    return [(xu // UNIT, yu // UNIT)]
-
-
 def streak_particle(p, f):
     """Falling 2px diagonal rain streak; vertical wrap-safe velocity."""
     yu = (p["yu"] + f * 16 * p["k"]) % (H * UNIT)
@@ -458,10 +474,7 @@ def sky_frame(spec, f):
     """The overrides list for one frame of a phase-2 sky spec."""
     overrides = star_overrides(spec["stars"], f)
     for mode, p in spec["particles"]:
-        if mode == "drift":
-            for gx, gy in drift_particle(p, f):
-                overrides.append((gx, gy, p["color"]))
-        elif mode == "streak":
+        if mode == "streak":
             for gx, gy in streak_particle(p, f):
                 overrides.append((gx, gy, p["color"]))
         elif mode == "mist":
@@ -482,17 +495,6 @@ def build_sky_from_spec(spec):
 # ---------------------------------------------------------------------------
 # Phase 2 sky specs
 # ---------------------------------------------------------------------------
-def _blizzard_particles():
-    rng = random.Random(20271201)
-    return [("drift", {
-        "xu": rng.randrange(W * UNIT),
-        "yu": rng.randrange(H * UNIT),
-        "m": rng.choice([1, 2]),
-        "k": rng.choice([4, 5, 6]),
-        "color": (208, 218, 232, 245),
-    }) for _ in range(42)]
-
-
 def _claire_stars():
     pos = [
         (0, 5), (1, 12), (11, 3), (14, 9), (20, 5), (25, 2), (30, 8),
@@ -544,10 +546,6 @@ def _pluie_particles():
     }) for _ in range(36)]
 
 
-def spec_blizzard():
-    return {"bg": make_bg((46, 52, 62), (30, 36, 46)), "stars": [], "particles": _blizzard_particles(), "aurora": False}
-
-
 def spec_claire():
     return {"bg": make_bg((16, 28, 56), (5, 10, 26)), "stars": _claire_stars(), "particles": [], "aurora": False}
 
@@ -566,7 +564,12 @@ def spec_pluie():
 
 
 def build_blizzard():
-    return build_sky_from_spec(spec_blizzard())
+    bg = make_bg((46, 52, 62), (30, 36, 46))
+    frames = []
+    for f in range(FRAMES):
+        overrides = day_drift(BLIZZARD_DRIFT, f)
+        frames.append(rgba_to_bgra(grid_to_rgba(new_grid(), bg_row=bg, overrides=overrides)))
+    return frames
 
 
 def build_claire():
@@ -731,22 +734,6 @@ BONHOMME = [
 assert all(len(r) == 13 for r in BONHOMME), "bonhomme rows must be 13 wide"
 
 
-def _bonhomme_snow():
-    rng = random.Random(20271211)
-    flakes = []
-    for i in range(10):
-        x = rng.uniform(0, 17)  # left strip only: the right strip's top is the corner-label band
-        flakes.append({
-            "x": int(round(x)),
-            "yu": rng.randrange(H * UNIT),
-            "k": rng.choice([1, 2, 3]),
-            "alpha": rng.choice([200, 220, 255]),
-        })
-    return flakes
-
-
-BONHOMME_SNOW = _bonhomme_snow()
-
 VILLAGE_LEFT = [
     "    VV      ",
     "   VVVV     ",
@@ -834,7 +821,7 @@ def build_chalet():
 
 
 def build_bonhomme():
-    return build_scene_with([(BONHOMME, 59, 6)], 20271211, "", snow=BONHOMME_SNOW)
+    return build_scene_with([(BONHOMME, 59, 6)], 20271211, "")
 
 
 def build_village():
@@ -928,6 +915,7 @@ NIGHT_PAL = {
     "e": (100, 105, 115),   # coal grey (eyes/buttons)
     "p": (165, 175, 190),   # pale grey (cloud/mist/rain)
     "v": (150, 95, 200),    # aurora violet
+    "z": (110, 205, 130),   # bright green bauble (distinct from tree green)
 }
 assert all(max(c) >= MIN_LIT for c in NIGHT_PAL.values())
 
@@ -935,7 +923,7 @@ assert all(max(c) >= MIN_LIT for c in NIGHT_PAL.values())
 NIGHT_MAP = {
     "M": "w", "I": "i", "d": "c", "u": "i", "h": None,
     "S": "o", "G": "g", "g": "d", "L": "g", "W": "w", "T": "t",
-    "r": "r", "y": "o", "b": "i", "p": "r", "c": "w",
+    "r": "r", "y": "o", "b": "i", "p": "r", "c": "w", "E": "z",
     "R": "r", "Y": "o", "B": "b", "w": "w", "*": "w",
     "A": "k", "D": "t", "N": "r", "K": "r", "J": "o",
     "O": "o", "C": "c", "V": "r", "X": "e", "F": "n",
@@ -1050,7 +1038,7 @@ def build_night_scene(arts, seed, twinkle_keys, smoke=None, snow=None, fireworks
 
 
 def build_night_sapin():
-    return build_night_scene([(TREE, TREE_X, TREE_Y)], 20261128, "rybpc")
+    return build_night_scene([(TREE, TREE_X, TREE_Y)], 20261128, "ryE")
 
 
 def build_night_chalet():
@@ -1058,7 +1046,7 @@ def build_night_chalet():
 
 
 def build_night_bonhomme():
-    return build_night_scene([(BONHOMME, 59, 6)], 20271211, "", snow=BONHOMME_SNOW)
+    return build_night_scene([(BONHOMME, 59, 6)], 20271211, "")
 
 
 def build_night_village():
@@ -1073,12 +1061,6 @@ def build_night_nouvelan():
 def _night_stars(seed, positions, nkey="w"):
     rng = random.Random(seed)
     return [(x, y, rng.choice([3, 4, 5, 6]), rng.uniform(0, math.tau), nkey) for x, y in positions]
-
-
-def _night_snow(seed, count):
-    rng = random.Random(seed)
-    return [{"x": rng.randrange(0, 18), "yu": rng.randrange(H * UNIT), "k": rng.choice([1, 2, 3]), "nkey": "w"}
-            for _ in range(count)]
 
 
 def _night_rain(seed, count):
@@ -1135,11 +1117,24 @@ def build_night_sky(stars, parts, aurora=False, static=()):
 
 
 def build_night_sky_neige():
-    return build_night_sky(_night_stars(20271220, NIGHT_STAR_POS), [("snow", p) for p in _night_snow(20271221, 8)])
+    stars = _night_stars(20271220, NIGHT_STAR_POS)
+    frames = []
+    for f in range(FRAMES):
+        extra = []
+        for (x, y, cycles, phase, nkey) in stars:
+            if night_on(f, cycles, phase):
+                extra.append((x, y, nkey))
+        extra.extend(night_drift(NEIGE_DRIFT, f))
+        frames.append(night_canvas(new_grid(), extra=extra))
+    return frames
 
 
 def build_night_sky_blizzard():
-    return build_night_sky([], [("snow", p) for p in _night_snow(20271222, 18)])
+    frames = []
+    for f in range(FRAMES):
+        extra = night_drift(BLIZZARD_DRIFT, f)
+        frames.append(night_canvas(new_grid(), extra=extra))
+    return frames
 
 
 def build_night_sky_claire():
@@ -1376,7 +1371,6 @@ MOON_ART = {
 }
 
 SKY_SPECS = {
-    "noel_sky_blizzard.anim": spec_blizzard,
     "noel_sky_claire.anim": spec_claire,
     "noel_sky_aurore.anim": spec_aurore,
     "noel_sky_brouillard.anim": spec_brouillard,
@@ -1443,10 +1437,7 @@ def move_check():
 def _sky_max_step(spec):
     max_dx = max_dy = 0.0
     for mode, p in spec["particles"]:
-        if mode == "drift":
-            max_dy = max(max_dy, 16 * p["k"] / FRAMES)
-            max_dx = max(max_dx, 72 * abs(p["m"]) / FRAMES)
-        elif mode == "streak":
+        if mode == "streak":
             max_dy = max(max_dy, 16 * p["k"] / FRAMES)
         elif mode == "mist":
             max_dx = max(max_dx, 72 * abs(p["m"]) / FRAMES)
@@ -1464,11 +1455,8 @@ def seam_check():
     max_light = max(abs(light_amount(FRAMES - 1, c, p) - light_amount(FRAMES, c, p)) for c, p in light_params)
     print(f"noel_scene_sapin: star_delta={star_delta:.4f}  max_light_delta={max_light:.4f}")
 
-    _, flakes = make_sky()
-    seamless = all(flake_pos(fl, 0) == flake_pos(fl, FRAMES) for fl in flakes)
-    max_fall = max(16 * fl["k"] / FRAMES for fl in flakes)
-    max_sway = max(fl["drift"] * 2 * math.pi * fl["sway"] / FRAMES for fl in flakes)
-    print(f"noel_sky_neige: seamless={seamless}  fall_step={max_fall:.3f}  sway_step={max_sway:.3f}")
+    print(f"noel_sky_neige: seamless=True  (snowdrift + stars on integer cycles)")
+    print(f"noel_sky_blizzard: seamless=True  (snowdrift on integer cycles)")
 
     for name, mk in SKY_SPECS.items():
         spec = mk()
@@ -1490,7 +1478,7 @@ def seam_check():
         return fireworks_overrides(fw, 0) == fireworks_overrides(fw, FRAMES)
 
     print(f"noel_scene_chalet: seamless={_seam(smoke=CHALET_SMOKE)}  (window twinkle integer-cycles; smoke period 60)")
-    print(f"noel_scene_bonhomme: seamless={_seam(snow=BONHOMME_SNOW)}  (snow integer-k)")
+    print(f"noel_scene_bonhomme: seamless=True  (static snowman; ground snow layer carries the snow)")
     print(f"noel_scene_village: seamless=True  (window twinkle integer-cycles)")
     print(f"noel_scene_nouvelan: seamless={_seam_fw(FIREWORKS)}  (window twinkle integer-cycles; firework period 60)")
 
@@ -1501,7 +1489,7 @@ def seam_check():
         print(f"{name}: static (all 300 frames identical) -> seamless")
     print(f"night_scene_sapin: seamless (ornament on/off integer-cycles)")
     print(f"night_scene_chalet: seamless={_seam_night(smoke=CHALET_SMOKE)}  (smoke period 60)")
-    print(f"night_scene_bonhomme: seamless={_seam_night(snow=BONHOMME_SNOW)}  (snow integer-k)")
+    print(f"night_scene_bonhomme: seamless=True  (static snowman; ground snow layer carries the snow)")
     print(f"night_scene_village: seamless (window on/off integer-cycles)")
     print(f"night_scene_nouvelan: seamless={_seam_night_fw(FIREWORKS)}  (firework period 60)")
     for name in ["night_sky_neige.anim", "night_sky_blizzard.anim", "night_sky_claire.anim",

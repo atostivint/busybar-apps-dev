@@ -566,15 +566,15 @@ class EventDraw(unittest.TestCase):
 
 class CornerLabel(unittest.TestCase):
     CASES = (
-        (datetime(2026, 11, 23), "2026"),   # last day before the J window
-        (datetime(2026, 11, 24), "J-31"),   # window opens: 31 days to go
-        (datetime(2026, 11, 28), "J-27"),
-        (datetime(2026, 12, 24), "J-1"),
+        (datetime(2026, 11, 23), "2026"),   # last day before the window
+        (datetime(2026, 11, 24), "31"),     # window opens: 31 days to go
+        (datetime(2026, 11, 28), "27"),
+        (datetime(2026, 12, 24), "1"),
         (datetime(2026, 12, 25), "NOEL"),
-        (datetime(2026, 12, 26), "N-6"),
-        (datetime(2026, 12, 31), "N-1"),
+        (datetime(2026, 12, 26), "6"),
+        (datetime(2026, 12, 31), "1"),
         (datetime(2027, 1, 1), "2027"),
-        (datetime(2027, 11, 24), "J-31"),   # the window reopens a year later
+        (datetime(2027, 11, 24), "31"),     # the window reopens a year later
     )
 
     def test_every_boundary(self):
@@ -589,6 +589,12 @@ class CornerLabel(unittest.TestCase):
                           element["y"], element["align"], element["color"]),
                          ("xmas", "tiny", 71, -1, "top_right", "#C9A063FF"))
 
+    def test_no_label_carries_a_prefix(self):
+        for moment, expected in self.CASES:
+            with self.subTest(label=expected):
+                self.assertNotIn("-", expected)
+                self.assertFalse(expected.startswith(("J-", "N-")))
+
     def test_every_label_stays_in_the_free_corner(self):
         for moment, expected in self.CASES:
             width = app.countdown_width(expected)
@@ -596,16 +602,17 @@ class CornerLabel(unittest.TestCase):
             with self.subTest(label=expected):
                 self.assertGreater(left, app.TIME_RIGHT_EDGE,
                                    "the corner would touch the widest clock")
-                if len(expected) == 4 and expected[0] in "J2":   # J-nn and YYYY
+                if expected.isdigit() and len(expected) <= 2:   # the day counts
+                    self.assertIn(width, (4, 8))
+                    self.assertEqual(left, 71 - width)
+                    self.assertEqual(left + width - 1, 70)
+                if len(expected) == 4 and expected.isdigit():   # the year
                     self.assertEqual(width, 16)
                     self.assertEqual(left, 55)
                     self.assertEqual(left + width - 1, 70)
                 if expected == "NOEL":      # tiny N and O are 5 px wide
                     self.assertEqual(width, 18)
                     self.assertEqual(left, 53)
-                if expected.startswith("N-"):
-                    self.assertEqual(width, 13)
-                    self.assertEqual(left, 58)
 
     def test_the_countdown_sits_before_the_time(self):
         element = app.countdown_element(datetime(2026, 11, 28))

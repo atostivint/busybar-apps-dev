@@ -22,7 +22,8 @@ so a minute redraw restarts them exactly on the minute.
     python app.py --weather neige --moon full --reroll 0   # fixed scene
 
 Stdlib only. Phase 4 added one-shot events; the free corner now follows the
-calendar: J-nn, NOEL, N-nn, then the new year. --night plays the night_* set.
+calendar: the day count, NOEL, the count to the new year, then the year. --night
+plays the night_* set.
 """
 from __future__ import annotations
 
@@ -152,14 +153,14 @@ EVENTS = {
 }
 DEFAULT_WINDOWS = {"sleigh": (60.0, 180.0), "star": (20.0, 90.0)}
 
-# J-27 countdown: tiny text, right aligned at the last column. Measured from the
-# bar's font atlas: tiny 'J', '-' and digits advance 4 px, but 'N' and 'O'
-# advance 5, so "J-27"/"2027" are 16 px (x 55..70) and "NOEL" is 18 px (x 53..70).
-# The widest clock, extra_large "88:88" centred at 36, ends at x 52: nothing
-# touches the digits. See TIME_RIGHT_EDGE.
+# Corner label: tiny text, right aligned at the last column. Measured from the
+# bar's font atlas: tiny digits advance 4 px, 'N' and 'O' 5. "27" is 8 px
+# (x 63..70), "6" is 4 px (x 67..70), "2027" 16 px (x 55..70), "NOEL" 18 px
+# (x 53..70). The widest clock, extra_large "88:88" centred at 36, ends at
+# x 52: nothing touches the digits. See TIME_RIGHT_EDGE.
 COUNTDOWN_FONT = "tiny"
 COUNTDOWN_X, COUNTDOWN_Y = 71, -1
-TINY_ADVANCES = {"N": 5, "O": 5, "J": 4, "-": 4, "E": 4, "L": 4}
+TINY_ADVANCES = {"N": 5, "O": 5, "E": 4, "L": 4}
 COUNTDOWN_ADVANCE = 4          # fallback: every other tiny glyph the corner uses
 TIME_RIGHT_EDGE = 52           # rightmost lit column of extra_large "88:88"
 COUNTDOWN_COLOR = "#C9A063FF"   # muted gold: present, never louder than the time
@@ -255,10 +256,10 @@ def scene(uploaded, text, color, stack=STACK, countdown=None):
 def corner_label(today):
     """The free-corner text for `today`, from the local date alone.
 
-    Windows, all on the same date:
-      * 24 November to 24 December: "J-nn", 31 down to 1 days before Christmas;
+    Windows, all on the same date, and every label is just a number (or NOEL):
+      * 24 November to 24 December: the day count, 31 down to 1;
       * 25 December: "NOEL";
-      * 26 to 31 December: "N-nn", 6 down to 1 days before 1 January;
+      * 26 to 31 December: the days to 1 January, 6 down to 1;
       * 1 January to 23 November: the current year as "YYYY".
     There is no gap: every date falls in exactly one window, and nothing here
     needs a timer or a draw of its own.
@@ -266,11 +267,11 @@ def corner_label(today):
     day = today.date() if isinstance(today, datetime) else today
     days = (datetime(day.year, 12, 25).date() - day).days
     if 1 <= days <= 31:
-        return f"J-{days}"
+        return str(days)
     if days == 0:
         return "NOEL"
     if -6 <= days <= -1:
-        return f"N-{days + 7}"
+        return str(days + 7)
     return str(day.year)
 
 
