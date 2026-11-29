@@ -11,6 +11,8 @@ Entity contract (all read with GET {HA_URL}/api/states/<entity_id>):
     sensor.ter_heure_de_depart_de_la_maison   timestamp you leave home; attributes drive_minutes,
                                               station_minutes, walk_minutes, total_minutes
     sensor.ter_heure_de_preparation           timestamp you start getting ready
+    binary_sensor.teletravail                 state "on" on telework days (entity id configurable);
+                                              when on, only the morning window is served
 
 `fetch()` never raises: it returns None when HA is unreachable, rejects the token or answers
 something unexpected, and {"active": False} when there is no train ("off").
@@ -130,6 +132,8 @@ def departures(state):
 E_LIEU = "sensor.ter_lieu"
 # where you are -> direction of the trip: "back" = Rennes -> home station, "out" = home station -> Rennes
 PLACE_DIRECTION = {"bureau": "back", "gare_rennes": "back", "maison": "out", "gare_caulnes": "out"}
+# HA-side sensor (template or automation) watching the work PC / VPN. "on" = teleworking today.
+E_TELETRAVAIL = "binary_sensor.teletravail"
 
 
 def location(url, token):
@@ -152,12 +156,42 @@ def resolve_direction(loc, clock_direction):
     return (loc or {}).get("direction") or clock_direction
 
 
-def active_window(now, windows, loc=None):
-    """The window the app serves now. The --morning / --evening windows come first, exactly as before;
-    outside them a trustworthy location (fresh fix on a known place) opens an all-day window named
-    "location" for its direction. Unknown / stale / ailleurs / zone / missing -> None, as before."""
+def is_telework(url, token, entity=None):
+    """-> True when HA says you are teleworking today (sensor state "on", also accepts true/yes/1).
+
+    A missing or unusable entity is NOT telework: an absent sensor must never silence the app."""
+    d = _get(url, token, entity or E_TELETRAVAIL)
+    return d is not None and str(d["state"]).strip().lower() in ("on", "true", "yes", "1")
+
+
+def _home_quiet(now, windows):
+    """Evening + night span, from the --evening window's start to the --morning window's start.
+    Derived from the configured windows so changing those flags changes this too."""
+    eve = next((w for w in windows if w.name == "evening"), None)
+    morn = next((w for w in windows if w.name == "morning"), None)
+    start = eve.start if eve else 16 * 60 + 30
+    end = morn.start if morn else 6 * 60
+    m = now.hour * 60 + now.minute
+    return m >= start or m < end
+
+
+def active_window(now, windows, loc=None, telework=False):
+    """The window the app serves now. Two overrides on top of the clock windows:
+
+    - a telework day keeps only the "morning" window (in case you still need to go out);
+    - a fresh, trusted "maison" in the evening or at night silences the app entirely: once you
+      are home for the day, the next departure is noise, whatever the clock says.
+
+    Outside the clock windows, a trustworthy location (fresh fix on a known place) still opens an
+    all-day window named "location" for its direction, unless telework or the home/evening rule
+    applies. Unknown / stale / ailleurs / zone / missing -> no location window, as before."""
     import core
+    trusted_home = (loc or {}).get("direction") is not None and (loc or {}).get("place") == "maison"
     win = core.active_window(now, windows)
+    if telework:
+        return win if win is not None and win.name == "morning" else None
+    if trusted_home and _home_quiet(now, windows):
+        return None
     if win is not None:
         return win
     direction = (loc or {}).get("direction")
@@ -170,6 +204,8 @@ def _cli():
     p = argparse.ArgumentParser(description="Print what Home Assistant says about the next TER")
     p.add_argument("--ha-url", default=None, help="default: $HA_URL")
     p.add_argument("--ha-token", default=None, help="default: $HA_TOKEN (prefer the variable: flags show in ps)")
+    p.add_argument("--teletravail-entity", default=None,
+                   help="default: $HA_TELETRAVAIL_ENTITY or binary_sensor.teletravail")
     a = p.parse_args()
     cfg = config(a.ha_url, a.ha_token)
     if not cfg:
@@ -177,6 +213,8 @@ def _cli():
     state = fetch(*cfg, ZoneInfo("Europe/Paris"))
     print("unreachable, unauthorised or unexpected payload" if state is None
           else json.dumps(state, default=str, indent=2))
+    print(f"telework: {is_telework(*cfg, a.teletravail_entity)} "
+          f"({a.teletravail_entity or os.environ.get('HA_TELETRAVAIL_ENTITY') or E_TELETRAVAIL})")
 
 
 if __name__ == "__main__":

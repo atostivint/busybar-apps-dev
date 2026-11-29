@@ -12,6 +12,7 @@ Every argparse option below becomes a form control in the dashboard.
 """
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -72,6 +73,9 @@ def args():
     # no default shown here on purpose: the values come from HA_URL / HA_TOKEN and must not leak into --help
     p.add_argument("--ha-url", default=None, help="Home Assistant URL (default: $HA_URL). With a token, HA replaces GTFS")
     p.add_argument("--ha-token", default=None, help="HA long-lived token (default: $HA_TOKEN; prefer the variable)")
+    p.add_argument("--teletravail-entity", default=None,
+                   help="HA sensor, 'on' = telework day (default: $HA_TELETRAVAIL_ENTITY or binary_sensor.teletravail). "
+                        "Telework days keep only the morning window")
     return p.parse_args()
 
 
@@ -259,6 +263,7 @@ def main():
     table, table_day, feed, feed_at = None, None, {}, 0.0
     ha_cfg = ha.config(a.ha_url, a.ha_token)  # both set -> Home Assistant, else GTFS
     ha_state, ha_loc, ha_at, ha_down, last_dir, awake_by_location = None, None, 0.0, False, None, False
+    ha_telework, last_telework = False, None  # telework sensor: only the morning window is served when on
     print("data source: " + ("Home Assistant" if ha_cfg else "GTFS (HA_URL / HA_TOKEN not both set)"), flush=True)
     alerts = core.Alerts()
     clock = sim.Clock(a.sim_speed, TZ) if a.simulate else None
@@ -283,12 +288,21 @@ def main():
                 break
             if ha_cfg and not clock and time.time() - ha_at >= HA_REFRESH_S:
                 ha_state, ha_loc, ha_at = ha.fetch(*ha_cfg, TZ), ha.location(*ha_cfg), time.time()
+                ha_telework = ha.is_telework(*ha_cfg, a.teletravail_entity)
                 if ha_state is None and not ha_down:
                     print("home assistant unusable, falling back to GTFS", file=sys.stderr, flush=True)
                 ha_down = ha_state is None
-            # clock windows first; outside them only a fresh, known location keeps the app awake
+                if ha_telework != last_telework:
+                    last_telework = ha_telework
+                    print(f"telework sensor: {'on' if ha_telework else 'off'} "
+                          f"({a.teletravail_entity or os.environ.get('HA_TELETRAVAIL_ENTITY') or ha.E_TELETRAVAIL})",
+                          flush=True)
+            # clock windows first; outside them only a fresh, known location keeps the app awake.
+            # A telework day keeps only the morning window; a fresh home fix in the evening / at
+            # night silences the app even inside a clock window.
             win = core.Window("demo", frozenset(range(7)), 0, 1440, "out") if (a.demo or clock) \
-                else ha.active_window(now, windows, ha_loc if ha_cfg else None)
+                else ha.active_window(now, windows, ha_loc if ha_cfg else None,
+                                      ha_telework if ha_cfg else False)
             by_location = win is not None and win.name == "location"
             if by_location != awake_by_location:
                 awake_by_location = by_location
@@ -296,7 +310,7 @@ def main():
                     print(f"location keeps the app awake outside the clock windows: {ha_loc['place']}, fix "
                           f"{ha_loc['age_minutes']} min old, {win.direction}", flush=True)
                 else:
-                    print("location no longer keeps the app awake (stale, unknown or not a known place)", flush=True)
+                    print("app silent: home in the evening, telework, or a stale/unknown location", flush=True)
             if win is None:
                 if not cleared:
                     clear(base)

@@ -1,0 +1,49 @@
+# Home Assistant — capteur "télétravail" pour l'app Prochain TER
+#
+# Copier le bloc voulu dans configuration.yaml (ou un fichier inclus via
+# `homeassistant: !include ...`), redémarrer HA, puis vérifier dans les outils de
+# développement que l'entité binary_sensor.teletravail passe bien à "on" un jour
+# où tu es en télétravail. L'app TER la lit via l'API REST ; elle n'a pas besoin
+# d'être redémarrée quand le capteur change d'état (pollé toutes les 15 s).
+#
+# L'app s'attend à binary_sensor.teletravail par défaut. Si tu gardes un autre
+# entity_id, passe --teletravail-entity <entity_id> (ou la variable
+# HA_TELETRAVAIL_ENTITY) dans la variation du manager.
+
+# --- Option A : détection par la présence du PC pro au domicile -------------
+# Remplace device_tracker.pc_pro par ton tracker réel (routeur, integration
+# "ping", Home Assistant Companion sur le PC, etc.). La plage horaire évite les
+# faux positifs le soir, quand le PC est allumé à la maison mais que tu n'es plus
+# en télétravail.
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: /5
+      - trigger: state
+        entity_id: device_tracker.pc_pro
+    binary_sensor:
+      - name: "Télétravail"
+        unique_id: teletravail_pc_pro
+        state: >-
+          {{ is_state('device_tracker.pc_pro', 'home')
+             and now().weekday() < 5
+             and now().hour >= 8 and now().hour < 18 }}
+
+# --- Option B : détection par le VPN ---------------------------------------
+# Si ton client VPN expose un capteur dans HA (routeur, script local qui pousse
+# un état via MQTT ou une requête REST), utilise-le à la place de la présence :
+#
+# template:
+#   - triggers:
+#       - trigger: time_pattern
+#         minutes: /5
+#       - trigger: state
+#         entity_id: binary_sensor.vpn_pro
+#     binary_sensor:
+#       - name: "Télétravail"
+#         unique_id: teletravail_vpn_pro
+#         state: >-
+#           {{ is_state('binary_sensor.vpn_pro', 'on') }}
+#
+# Variant minuscule : si ton VPN est déjà un binary_sensor.teletravail, tu n'as
+# rien à créer — l'app le lit directement.

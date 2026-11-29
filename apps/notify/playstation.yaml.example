@@ -1,0 +1,24 @@
+# Copy into Home Assistant (Settings > Automations > Edit in YAML).
+# Replace media_player.playstation_5 with the real entity from your integration
+# (switch.ps5_power if you use PS5MQTT). The bare `event:` action is correct:
+# Home Assistant has no `event.fire` service.
+
+alias: "PlayStation allumee"
+description: "Annonce l'allumage de la console sur la BUSY Bar."
+triggers:
+  - trigger: state
+    entity_id: media_player.playstation_5
+    from: "off"
+    to:
+      - "on"
+      - "idle"
+      - "playing"
+conditions: []
+actions:
+  - event: busybar_notify
+    event_data:
+      kind: playstation
+      source: "PS5"
+      title: "PlayStation"
+      message: "Console allumee"
+mode: single

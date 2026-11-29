@@ -209,5 +209,61 @@ class LocationWakesTheApp(unittest.TestCase):
         self.assertEqual(ha.resolve_direction(read_location("bureau"), w.direction), "back")
 
 
+class Telework(unittest.TestCase):
+    def test_reads_on_off_and_custom_entity(self):
+        with mock.patch("urllib.request.urlopen", fake_urlopen({ha.E_TELETRAVAIL: entity("on")})):
+            self.assertTrue(ha.is_telework(URL, TOKEN))
+        with mock.patch("urllib.request.urlopen", fake_urlopen({ha.E_TELETRAVAIL: entity("off")})):
+            self.assertFalse(ha.is_telework(URL, TOKEN))
+        seen = []
+        with mock.patch("urllib.request.urlopen",
+                        fake_urlopen({"binary_sensor.pc_pro": entity("on")}, seen)):
+            self.assertTrue(ha.is_telework(URL, TOKEN, "binary_sensor.pc_pro"))
+        self.assertTrue(seen[0][0].full_url.endswith("/api/states/binary_sensor.pc_pro"))
+
+    def test_missing_entity_never_silences_the_app(self):
+        err = urllib.error.HTTPError(URL, 404, "Not Found", {}, io.BytesIO(b"{}"))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            self.assertFalse(ha.is_telework(URL, TOKEN))
+
+
+class QuietHomeAndTelework(unittest.TestCase):
+    """Home in the evening / at night = nothing; telework days = morning window only."""
+
+    WINDOWS = [core.Window("morning", core.parse_days("mon,tue,wed,thu,fri"), core.parse_hhmm("06:00"),
+                           core.parse_hhmm("09:00"), "out"),
+               core.Window("evening", core.parse_days("mon,tue,wed,thu,fri"), core.parse_hhmm("16:30"),
+                           core.parse_hhmm("19:30"), "back")]
+
+    def win(self, now, place=None, stale=False, telework=False):
+        loc = read_location(place, stale) if place else None
+        return ha.active_window(now, self.WINDOWS, loc, telework)
+
+    def test_home_in_the_evening_window_is_silent(self):
+        self.assertIsNone(self.win(datetime(2026, 11, 5, 18, 0, tzinfo=TZ), "maison"))
+
+    def test_home_at_night_is_silent(self):
+        self.assertIsNone(self.win(datetime(2026, 11, 5, 21, 0, tzinfo=TZ), "maison"))
+        self.assertIsNone(self.win(datetime(2026, 11, 6, 2, 0, tzinfo=TZ), "maison"))
+
+    def test_home_at_noon_still_wakes_outbound(self):
+        w = self.win(datetime(2026, 11, 5, 11, 0, tzinfo=TZ), "maison")
+        self.assertEqual((w.name, w.direction), ("location", "out"))
+
+    def test_morning_at_home_is_unchanged(self):
+        self.assertEqual(self.win(datetime(2026, 11, 5, 7, 0, tzinfo=TZ), "maison").name, "morning")
+
+    def test_stale_home_does_not_silence(self):
+        # An untrusted fix must not suppress the clock window: fall back to today's behaviour.
+        self.assertEqual(self.win(datetime(2026, 11, 5, 18, 0, tzinfo=TZ), "maison", stale=True).name,
+                         "evening")
+
+    def test_telework_keeps_only_the_morning_window(self):
+        self.assertEqual(self.win(datetime(2026, 11, 5, 7, 0, tzinfo=TZ), telework=True).name, "morning")
+        self.assertIsNone(self.win(datetime(2026, 11, 5, 11, 0, tzinfo=TZ), "maison", telework=True))
+        self.assertIsNone(self.win(datetime(2026, 11, 5, 18, 0, tzinfo=TZ), telework=True))
+        self.assertIsNone(self.win(datetime(2026, 11, 5, 21, 0, tzinfo=TZ), "maison", telework=True))
+
+
 if __name__ == "__main__":
     unittest.main()

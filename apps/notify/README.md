@@ -7,8 +7,10 @@ to the custom event `busybar_notify`. At rest it draws **nothing**, so the bar s
 apps. When an event arrives it takes the screen:
 
 - a 26x16 looping animation in a colour block on the left, chosen by the event's `kind`
-  (`person`, `delivery`, `package`, `animal`, `vehicle`, `heatpump`, `bc250`, `generic`; unknown
-  kinds fall back to the bell);
+  (`person`, `delivery`, `package`, `animal`, `vehicle`, `heatpump`, `bc250`, `playstation`,
+  `generic`; unknown kinds fall back to the bell);
+- a short beep, played once when the alert takes the screen: a soft single tone for most kinds, a
+  sharper double beep for the PAC/GPU alerts, and one short strident beep for `playstation`;
 - the `source` — the camera or place the event came from — on the top line beside the picture, in
   the readable small font; when the event carries no `source`, its `title` is shown instead;
 - the current time, small and muted, on the line below it;
@@ -44,6 +46,7 @@ python app.py --hold 20 --snooze-button ok
 | `--anim-dir` | `cache` | where the generated `.anim` files are written |
 | `--ha-url` | `$HA_URL` | Home Assistant URL |
 | `--ha-token` | `$HA_TOKEN` | HA long-lived token (prefer the variable: flags show in `ps`) |
+| `--no-sound` | off | show notifications without playing a beep |
 
 ## Configuration
 
@@ -76,6 +79,7 @@ it had.
 | `app.py` | the loop: hold the alert for `--hold` s, redraw it on the minute, clear once when it ends |
 | `haws.py` | Home Assistant WebSocket client (hand-rolled framing, ping every ~20 s, reconnect with backoff) |
 | `notifyanim.py` | the pictures: one hand-drawn ASCII sprite per kind, rendered to a 26x16 `.anim` (person and delivery are 4-frame walk cycles at 10 fps) |
+| `sound.py` | the beeps: three click-free tones written as headerless `.snd` PCM, stdlib only |
 | `board.py` | the screen: elements, themes, `ascii_fold()` |
 | `anim.py`, `rt.py`, `buttons.py` | copies from `prochain-ter`: the `.anim` writer, the protobuf reader, the button stream |
 
@@ -93,6 +97,30 @@ Load-bearing details, all learned on this bar (see `CLAUDE.md`):
 - **Uploads retry** on 408 (timeout) and 508 (the asset is briefly locked by the display); a kind
   whose upload failed is drawn as a static "!" in its colour block instead.
 
+## Sound
+
+Three short beeps are generated at startup (`sound.py`) and uploaded like the animations:
+
+| beep | kind | pattern |
+| --- | --- | --- |
+| `notify-generic.snd` | everything else | one 660 Hz, 90 ms tone |
+| `notify-alert.snd` | `heatpump`, `bc250` | two 988 Hz, 80 ms tones |
+| `notify-playstation.snd` | `playstation` | one 2.4 kHz, 70 ms tone with a second harmonic (the console's strident beep) |
+
+A `.snd` is **headerless mono 16-bit signed little-endian PCM at 44.1 kHz**; `sound.py` writes it
+with `array`/`math` only, so the app still needs no `pip install`. Each tone has a 5 ms attack and
+20 ms release, so the sample begins and ends at zero and the tiny speaker does not click.
+
+The beep is played **once**, when the alert actually takes the screen (not on the minute redraw,
+and not while another app holds it with a 409). Audio has no priority: it sounds even if the draw
+was refused. It is stopped on snooze, when the hold expires, and at startup in case a previous run
+was hard-killed mid-beep. `--no-sound` disables all of it. The bar's own
+`POST /api/audio/volume?volume=0..100` sets the level; the app never changes it.
+
+The manager forwards `/api/audio/play` like any other `/api/*` call, so this works both standalone
+and under the K3s manager. One firmware quirk: `DELETE /api/audio/play` waits for the sound to end,
+so the app gives that call a 2 s timeout and ignores the result — the sound stops anyway.
+
 ## Home Assistant side
 
 Three automations fire the event. The token never appears in any YAML: the event is fired from
@@ -105,6 +133,27 @@ is the bare `event:` key with `event_data:` under it, exactly as in the snippets
 `source` is the short camera or location the screen prints (about nine characters fit; a longer one
 is cut with `..`). An event without a `source` shows its `title` instead, so a one-off automation can
 keep sending only `kind` + `title`. The `message` is accepted and ignored.
+
+PlayStation powered on — replace `media_player.playstation_5` with the console's real entity
+(`switch.ps5_power` if you use PS5MQTT). A state trigger works from rest mode as well as from a full
+shutdown; add `for: seconds: 1` if the integration briefly reports `unknown` while it reconnects:
+
+```yaml
+# automation.playstation_allumee
+alias: "PlayStation allumee"
+triggers:
+  - trigger: state
+    entity_id: media_player.playstation_5
+    from: "off"
+actions:
+  - event: busybar_notify
+    event_data:
+      kind: playstation
+      source: "PS5"
+      title: "PlayStation"
+      message: "Console allumee"
+mode: single
+```
 
 Doorbell:
 
@@ -178,6 +227,7 @@ on the right picture:
 | `vehicule`, `voiture`, `camion` | a van |
 | `alarme_hp`, `pac` | a blinking fan |
 | `bc250`, `bc 250`, `gpu`, `gpu temp`, `gpu temperature`, `temperature`, `temp`, `chaud`, `surchauffe` | a thermometer (GPU temperature) |
+| `playstation`, `playstation 5`, `ps5`, `ps4`, `console` | the official PS monogram, traced from its SVG |
 | anything else | a bell |
 
 A kind that only *starts* with one of those names still matches on its longest leading run of
@@ -189,6 +239,9 @@ The app writes them at startup, but they can be written by hand (and inspected) 
 
 ```
 python notifyanim.py --out cache --theme day     # or --theme night
+python sound.py --out cache                      # the three .snd beeps
 ```
 
 `cache/` is git-ignored: the files are generated, and one set per theme keeps the colours baked in.
+The pixel grids follow the `busybar-pixel-art` skill (silhouette first, hard pixels, loops that
+divide 60 s, rendered at 1:1 before being accepted).
