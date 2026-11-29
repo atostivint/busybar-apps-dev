@@ -687,20 +687,25 @@ def build_moon_blue():
 # ---------------------------------------------------------------------------
 # Phase 4 one-shot events (never loop; clean entry/exit, smooth frame-to-frame)
 # ---------------------------------------------------------------------------
-# Père Noël's sleigh + reindeer, side view facing right, 24 wide x 11 tall.
-# Reindeer pulls (on the right); a white/green gift sack rides the sled.
+# Père Noël's sleigh + reindeer, side view facing right, 24 wide x 11 tall
+# (24 wide so it is fully off-screen at x=-24 and x=72, keeping the static
+# bottom-band invariant). Silhouette first: a red boat-style sleigh body with a
+# tall back (left) and a raised, forward-leaning prow (right), sitting on a gold
+# runner with an upturned ski tip; Santa (red hat, white beard, dark eye) sits
+# inside with a gift sack behind him; the reindeer pulls on the right with visible
+# antlers and a red nose. One ground line (row 10); no orphan pixels.
 SLEIGH = [
-    "           A  A         ",
-    "          AA  AA        ",
-    "           AAAA         ",
-    "            DD          ",
-    "  WWW      DDDDD        ",
-    "  ggg     DDDDDDN       ",
-    " KKKK     DDDDDDDD      ",
-    "KKKKKK    DDDDDDDD      ",
-    "KJKKKJK   DD    DD      ",
-    "K     K   DD    DD      ",
-    "J     J                 ",
+    "                        ",  # 0
+    "                        ",  # 1
+    "            KK   A   A  ",  # 2  prow tip, antler tips
+    "KK   KKK   KKK  AA  AA  ",  # 3  back, Santa hat, prow, antlers
+    "KK   WXWW KKKK   AAA    ",  # 4  back, Santa face (W beard, X eye), prow, antlers
+    "KKgg WWWW  KKKK   DDD   ",  # 5  back, sack, beard, prow, reindeer head
+    "KKgg KKKK  KKKK   DDDDDN",  # 6  back, sack, Santa coat, prow, muzzle + nose
+    "KKgg KKKK  KKKJJDDDDDDD ",  # 7  back, sack, Santa coat (seated, touches the floor), prow, reins, body
+    "KKKKKKKKKKKKKKK DDDDDDD ",  # 8  sleigh floor, reindeer body
+    "KKKKKKKKKKKKKKKJD D D D ",  # 9  floor + ski tip, four legs
+    "JJJJJJJJJJJJJJJJD D D D ",  # 10 runner (ground line), four legs
 ]
 assert all(len(row) == 24 for row in SLEIGH), "sleigh rows must all be 24 wide"
 
@@ -1155,7 +1160,10 @@ def build_night_scene(arts, seed, twinkle_keys, smoke=None, snow=None, fireworks
 
 
 def build_night_sapin():
-    return build_night_scene([(TREE, TREE_X, TREE_Y)], 20261128, "ryE")
+    # No twinkle keys on purpose: the night layer has no background, so a bauble
+    # blinking off leaves a black hole in the tree silhouette. Every r/y/E bauble
+    # (and the S star, which was never in the twinkle set) stays lit in all frames.
+    return build_night_scene([(TREE, TREE_X, TREE_Y)], 20261128, "")
 
 
 def build_night_chalet():
@@ -1639,7 +1647,7 @@ def seam_check():
     print("-- night --")
     for name in ["night_moon_full.anim", "night_moon_half.anim", "night_moon_crescent.anim", "night_moon_blue.anim"]:
         print(f"{name}: static (all 300 frames identical) -> seamless")
-    print(f"night_scene_sapin: seamless (ornament on/off integer-cycles)")
+    print(f"night_scene_sapin: seamless (static: baubles always lit, no black holes)")
     print(f"night_scene_chalet: seamless={_seam_night(smoke=CHALET_SMOKE)}  (smoke period 60)")
     print(f"night_scene_bonhomme: seamless=True  (static snowman; ground snow layer carries the snow)")
     print(f"night_scene_village: seamless (window on/off integer-cycles)")
