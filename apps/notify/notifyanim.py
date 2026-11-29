@@ -282,6 +282,27 @@ GENERIC = [  # a bell: the fallback for a kind this app does not know
     "....IIIII....",
 ]
 
+# The official PlayStation monogram, traced from the SVG on Wikimedia Commons
+# ("PlayStation_logo.svg", black on transparent): alpha downsampled to 20x14 at 1:1 and thresholded.
+# A console silhouette does not read at 16 px — this mark does. Centred by _layer() in the 26x16
+# block. Hard pixels only, no anti-aliasing (busybar-pixel-art skill).
+PLAYSTATION = [
+    "........II..........",
+    ".......IIIIII.......",
+    ".......IIII.III.....",
+    ".......IIII.III.....",
+    ".......IIII.IIII....",
+    ".......IIII.IIII....",
+    ".......IIII.IIII....",
+    ".......IIII.III.....",
+    ".....IIIIII.........",
+    "..IIIII.IIIIIIIIIII.",
+    "IIII...IIIIII...IIII",
+    ".IIIIIIIIII..IIIII..",
+    "........IIIIIII.....",
+    ".........II.........",
+]
+
 # kind -> the file it is written to, its picture and its motion. An entry with "seq" is a frame
 # sequence played as-is (hard pixels, no motion) at its own "fps"; the rest keep "rows"+"motion".
 KINDS = {
@@ -292,6 +313,7 @@ KINDS = {
     "vehicle": {"file": "vehicle.anim", "rows": VEHICLE, "motion": "pulse"},
     "heatpump": {"file": "heatpump.anim", "rows": HEATPUMP, "motion": "blink"},
     "bc250": {"file": "bc250.anim", "rows": THERMO, "motion": "pulse"},
+    "playstation": {"file": "playstation.anim", "rows": PLAYSTATION, "motion": "pulse"},
     "generic": {"file": "generic.anim", "rows": GENERIC, "motion": "pulse"},
 }
 
@@ -311,6 +333,10 @@ ALIASES = {
     "bc250": "bc250", "bc 250": "bc250", "gpu": "bc250", "gpu temperature": "bc250",
     "gpu temp": "bc250", "temperature": "bc250", "temp": "bc250", "chaud": "bc250",
     "surchauffe": "bc250", "gpu chaud": "bc250",
+    # the console's power-on notification (the HA automation sends kind: playstation)
+    "playstation": "playstation", "play station": "playstation", "playstation 5": "playstation",
+    "playstation 4": "playstation", "ps5": "playstation", "ps 5": "playstation",
+    "ps4": "playstation", "ps 4": "playstation", "ps": "playstation", "console": "playstation",
     "generic": "generic", "generique": "generic", "defaut": "generic", "default": "generic",
 }
 

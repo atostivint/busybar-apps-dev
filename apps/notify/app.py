@@ -28,6 +28,7 @@ import board
 import buttons
 import haws
 import notifyanim
+import sound
 
 APP = "notify"
 PRIORITY = 90  # only used outside the manager: the variation's priority wins there
@@ -45,6 +46,7 @@ def args():
     # no default shown here on purpose: the values come from HA_URL / HA_TOKEN and must not leak into --help
     p.add_argument("--ha-url", default=None, help="Home Assistant URL (default: $HA_URL)")
     p.add_argument("--ha-token", default=None, help="HA long-lived token (default: $HA_TOKEN; prefer the variable)")
+    p.add_argument("--no-sound", action="store_true", help="show notifications without playing a beep")
     return p.parse_args()
 
 
@@ -128,21 +130,65 @@ def prepare_anims(base, outdir):
     return remotes
 
 
+def prepare_sounds(base, outdir):
+    """Write and upload the three beeps -> {beep name: remote name}. Same 408/508 retries as .anim."""
+    remotes = {}
+    for name, local in sound.write_all(outdir).items():
+        remote = f"notify-{name}.snd"
+        for attempt in range(5):
+            try:
+                upload(base, local, remote)
+                remotes[name] = remote
+                break
+            except urllib.error.HTTPError as e:
+                if e.code not in (408, 508) or attempt == 4:
+                    print(f"{name} sound upload failed, notification stays silent: {e}",
+                          file=sys.stderr, flush=True)
+                    break
+                time.sleep(0.5 + attempt)
+            except (urllib.error.URLError, OSError) as e:
+                print(f"{name} sound upload failed, notification stays silent: {e}",
+                      file=sys.stderr, flush=True)
+                break
+    return remotes
+
+
+def audio_play(base, path):
+    """Play an uploaded .snd. Audio has no priority: it sounds even while another app holds the screen."""
+    try:
+        call(base, "/api/audio/play", "POST", {"application_name": APP, "path": path})
+        return True
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
+        print(f"audio play failed: {e}", file=sys.stderr, flush=True)
+        return False
+
+
+def audio_stop(base):
+    """Best effort: the firmware holds this DELETE until the sound ends, so keep it short."""
+    try:
+        call(base, "/api/audio/play", "DELETE", timeout=2)
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError):
+        pass
+
+
 def main():
     a = args()
     base = "http://" + a.host.replace("http://", "").rstrip("/")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     clear(base)  # a hard kill (Windows) skips `finally`; wipe leftovers from a previous run
+    if not a.no_sound:
+        audio_stop(base)  # and a beep left playing by that same hard kill
 
     outdir = Path(a.anim_dir)
     if not outdir.is_absolute():
         outdir = HERE / outdir
 
     cfg = haws.config(a.ha_url, a.ha_token)  # checked before the uploads: a misconfigured run exits
-    if not cfg:                             # before it writes and uploads seven files for nothing
+    if not cfg:                             # before it writes and uploads the assets for nothing
         raise SystemExit("set HA_URL and HA_TOKEN (or --ha-url / --ha-token): there is nothing to listen to")
 
     remotes = prepare_anims(base, outdir)
+    sounds = prepare_sounds(base, outdir) if not a.no_sound else {}
 
     pending = deque()  # the listener thread appends, the loop drains: only the last one is shown
 
@@ -158,13 +204,13 @@ def main():
     ha = haws.HAWebSocket(on_event, *cfg).start()
     pad = buttons.Buttons(a.host, a.snooze_button) if a.snooze_button != "off" else None
 
-    current, shown_until, dirty = None, 0.0, False
+    current, shown_until, dirty, played = None, 0.0, False, False
     shown_ids, shown_minute, cleared = set(), None, True
     next_try = 0.0  # a refused draw is retried at most 1/RETRY_S times a second
     try:
         while True:
             while pending:  # a new event: it replaces whatever is on screen and restarts the hold
-                current, shown_until, dirty = pending.popleft(), time.time() + a.hold, True
+                current, shown_until, dirty, played = pending.popleft(), time.time() + a.hold, True, False
             if current is not None and time.time() < shown_until:
                 hhmm = time.strftime("%H:%M")
                 # Redraw on the minute only: a redraw restarts the animation (CLAUDE.md gotcha 5),
@@ -177,15 +223,26 @@ def main():
                     if draw(base, els, board.LED_ALERT):
                         ids = {e["id"] for e in els}
                         remove(base, shown_ids - ids)
+                        # Play once, when the alert actually takes the screen — not on the minute
+                        # redraw, and not while a 409 keeps the screen with another app.
+                        if not played:
+                            beep = sounds.get(sound.kind_sound(notifyanim.kind_for(current["kind"])))
+                            if beep:
+                                audio_play(base, beep)
+                            played = True
                         shown_ids, shown_minute, dirty, cleared = ids, hhmm, False, False
                     else:
                         next_try = time.time() + RETRY_S
                 if pad is not None and pad.pressed():  # snooze: dismiss it now
+                    if not a.no_sound:
+                        audio_stop(base)
                     current, shown_until, dirty = None, 0.0, False
                 time.sleep(0.2)
                 continue
             if not cleared:  # nothing to show: hand the screen back to the other apps, once
                 clear(base)
+                if not a.no_sound:
+                    audio_stop(base)
                 current, shown_ids, shown_minute, cleared = None, set(), None, True
             if pad is not None:
                 pad.pressed()  # drain presses made while idle: they must not dismiss the next alert
@@ -195,6 +252,8 @@ def main():
     finally:
         ha.stop()
         clear(base)
+        if not a.no_sound:
+            audio_stop(base)
 
 
 if __name__ == "__main__":

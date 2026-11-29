@@ -80,7 +80,43 @@ recomputing it from GTFS / GTFS-RT. Otherwise (or when HA is down) it uses the G
   board comes from GTFS, since HA's sensor serves no window then. `--demo` / `--simulate` ignore all this.
   `sensor.ter_prochain_train` follows HA's own clock window, so when the location disagrees with the window
   (15:00 and you are at the office) that direction's board comes from GTFS; HA stays the source when they agree.
-- Check it from this folder: `HA_URL=... HA_TOKEN=... python ha.py` prints the parsed state.
+- Check it from this folder: `HA_URL=... HA_TOKEN=... python ha.py` prints the parsed state and the
+  telework sensor.
+
+### Home soir / télétravail
+
+With HA configured, two extra rules apply on top of the location logic above:
+
+- **Home in the evening = nothing.** A fresh, trusted fix on `maison` from the start of `--evening`
+  until the start of `--morning` silences the app, even inside the evening clock window: once you
+  are home for the day, the next departure is noise. The bar is left to the other apps. At home
+  between the morning and evening windows the old behaviour stays (outbound trains still show),
+  in case you decide to go out. A stale/unknown fix never silences anything.
+- **Telework day = morning only.** When `binary_sensor.teletravail` is `on`, only the `--morning`
+  window is served (kept as a reminder in case you still need to go out); the rest of the day the
+  app draws nothing. Override the entity id with `--teletravail-entity` or `$HA_TELETRAVAIL_ENTITY`.
+  A missing sensor is read as `off`, so no sensor means no change.
+
+Home Assistant side, a template sensor driven by your work PC's presence (replace
+`device_tracker.pc_pro` with your own PC tracker, or use your VPN entity instead of the presence
+test — the sensor just has to be `on` on telework days). Full example in
+[`ha-teletravail.yaml.example`](ha-teletravail.yaml.example):
+
+```yaml
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: /5
+      - trigger: state
+        entity_id: device_tracker.pc_pro
+    binary_sensor:
+      - name: "Télétravail"
+        unique_id: teletravail_pc_pro
+        state: >-
+          {{ is_state('device_tracker.pc_pro', 'home')
+             and now().weekday() < 5
+             and now().hour >= 8 and now().hour < 18 }}
+```
 
 ```
 export HA_URL=http://homeassistant.local:8123

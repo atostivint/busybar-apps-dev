@@ -71,6 +71,12 @@ class KindFor(unittest.TestCase):
         self.assertEqual(notifyanim.kind_for("chateau"), "generic")
         self.assertEqual(notifyanim.kind_for("chat"), "animal")  # and no regression on the others
 
+    def test_playstation_aliases(self):
+        """The console's power-on automation sends `kind: playstation`."""
+        for raw in ("playstation", "PlayStation", "play_station", "play station", "playstation 5",
+                    "ps5", "PS-5", "ps4", "ps 4", "ps", "console"):
+            self.assertEqual(notifyanim.kind_for(raw), "playstation", raw)
+
     def test_unknown_and_empty(self):
         for raw in ("inconnu", "", None, "   ", "tornade"):
             self.assertEqual(notifyanim.kind_for(raw), "generic", repr(raw))
@@ -170,6 +176,15 @@ class Sprites(unittest.TestCase):
                 seen = {"#%02X%02X%02X" % (frame[i], frame[i + 1], frame[i + 2])
                         for i in range(0, len(frame), 4)}
                 self.assertTrue(seen <= allowed, (key, seen - allowed))
+
+    def test_playstation_is_the_traced_monogram(self):
+        """The official PS logo traced from its SVG: a bold mark, with the P's bowl left open."""
+        rows = notifyanim.KINDS["playstation"]["rows"]
+        self.assertEqual((len(rows[0]), len(rows)), (20, 14))
+        self.assertGreater(sum(row.count("I") for row in rows), 100)  # bold, not three dots
+        self.assertIn("I.I", rows[2])  # the hole in the P's bowl survives the trace
+        self.assertNotIn("S", "".join(rows))  # hard pixels only
+        self.assertEqual(notifyanim.KINDS["playstation"]["motion"], "pulse")
 
 
 class WriteAll(unittest.TestCase):
