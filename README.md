@@ -112,6 +112,29 @@ hand-drawn pixel art (tree swaying in the wind, a big jack-o'-lantern, tombstone
 clouds), fully opaque, a handful of saturated colours, no glow and no mist. The bar reports its
 brightness as `auto`, so the app cannot detect low light: switch the flag on yourself.
 
+## Doomsday Clock
+
+![Doomsday Clock: five AI and broken-cryptography Christmas phases](apps/doomsday-clock/preview.png)
+
+`apps/doomsday-clock` is a cozy Christmas clock interrupted by escalating AI and
+broken-cryptography glitches (`--mode haunted`, default). Most minutes stay a calm Christmas clock
+with gold digits, falling snow, a fir tree, a snowman and an always-on Christmas countdown (`D25`
+.. `NOEL` .. `N1`), while occasional minutes slip into subtle digit bit-rot, cyan/red RGB ghosting,
+or 1-minute outbursts across five looks (`NOEL`, `EVEIL` with a floating observer drone, `AGENTS`
+with a radio-tower tree and mini-drones, `CRYPTO` with a wireframe `P=NP`/`RSA0` tree and `TLS?!`,
+and `AGI` with a HAL 9000 core and chrome snowman). Pressing the middle wheel button (`OK`)
+immediately clears active glitches and forces clean normal Christmas for 2 minutes, while the
+160×80 back OLED runs a live `SANTA.AI MONITOR`.
+
+    python apps/doomsday-clock/app.py --host 127.0.0.1:8321   # manager
+    python apps/doomsday-clock/app.py --mode linear --level 95 # pinned AGI phase
+    python apps/doomsday-clock/app.py --doomsday 2026-12-25T23:59 --chaos some
+    python tools/preview_doomsday.py                           # offline PNG + GIF
+
+The app generates its own `.anim` art if an install has none (so it works on a flat k3s install),
+posts one full-scene draw per minute like the other clocks, and keeps its 15 s loops divisible by
+60 s. `apps/doomsday-clock/README.md` has the full option list.
+
 ## Other apps
 
 - `apps/jam-intro`: Stunfest / Octojam jam-stand show: a pool scene with the title and the Stunfest logo,
