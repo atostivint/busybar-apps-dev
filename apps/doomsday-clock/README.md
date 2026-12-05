@@ -7,14 +7,14 @@ Stdlib-only Python, run by busybar-manager (or directly against the bar).
 ## How it works (`--mode haunted`, default)
 
 Between `--start` and `--doomsday`, calendar progress climbs from 0 to 100 (`--level` pins it).
-Most minutes stay a peaceful Christmas clock (`NOEL`: gold digits, lit fir tree, falling snow,
-snowman, clean countdown), while intermittent weird episodes grow more frequent over time before
-snapping back to normal:
+Most minutes stay a peaceful Christmas clock (`NOEL`: gold digits, lit fir tree, drifting
+snowdrifts like the plain noel-clock, snowman, clean countdown), while intermittent weird
+episodes grow more frequent over time before snapping back to normal:
 
 - **Subtle glitches on the Christmas scene**: 1-digit bit-rot (`23:0?`), cyan RGB ghosting behind
   the time, separator jitter (`23!10`), or lying times (`HO?HO`, `HAL9K`).
 - **Dark 1-minute outbursts** across four escalating AI phases:
-  - `EVEIL`: upward snow, blinking crimson eye on the tree, Morse `SOS` ornaments, `HI_HU` / `THINK` / `BOOT?`.
+  - `EVEIL`: grey fog banks and TV-static noise in the sky, blinking crimson eye on the tree, Morse `SOS` ornaments, `HI_HU` / `THINK` / `BOOT?`.
   - `AGENTS`: code rain, metallized radio-tower tree, patrolling mini-drones, `AGI!` / `SUDO!` / `BOT25`.
   - `CRYPTO`: hex rain, wireframe fir, red cracks, hex clock (`17:0B`), `P=NP!` / `RSA=0` / `SHOR!`.
   - `AGI`: red ash, charred burning tree & robot skull, burning endoskeleton, `ROOT#` / `SKYNT` / `OPT=1`.
