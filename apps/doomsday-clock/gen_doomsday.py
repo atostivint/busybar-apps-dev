@@ -563,29 +563,31 @@ def draw_snowman(fr, phase, f, night=False):
 
 # ---- scenes (left x=0..17 + right x=59..67; x=18..55 stays open for digits) --
 def hill_top(x, base=13):
-    """Organic snow-hill contour: layered sines of x only, so the ground is
-    static but never a regular sawtooth (same model as the plain noel-clock)."""
+    """Organic snow-hill contour: two low-frequency sines of x only, so the
+    ground is static and gently rolling, never a stepped sawtooth (same model
+    as the plain noel-clock hill)."""
     t = base
-    t += 0.6 * math.sin(2 * math.pi * x / 18.0)
-    t += 0.4 * math.sin(2 * math.pi * x / 7.0 + 1.1)
-    t += 0.25 * math.sin(2 * math.pi * x / 4.0 + 2.3)
+    t += 0.7 * math.sin(2 * math.pi * x / 23.0)
+    t += 0.45 * math.sin(2 * math.pi * x / 9.0 + 1.3)
     return int(round(t))
 
 
 def ground(fr, night=False):
-    """Static snow hill: bright crest, ice-blue shadow line, snow base.
+    """Static opaque snow hill: bright crest, ice-blue shadow line, snow base.
     The digit band (x 19..53) is clamped down so the clock stays readable."""
-    alpha = 255 if night else 225
     for x in range(W):
         top = hill_top(x)
         if 19 <= x <= 53:
-            top = max(top, 14)
+            top = max(top, 13)
         for y in range(max(0, top), H):
             col = C["snow_shadow"] if y - top == 1 else C["snow"]
-            put(fr, x, y, col, alpha)
+            put(fr, x, y, col, 255)
 
 
 def scene_noel(fr, f, night=False):
+    # The snowman is drawn BEFORE the hill so its feet sink into the snow
+    # (same layering as noel-clock, where the ground layer sits above the scene).
+    draw_snowman(fr, 0, f, night=night)
     ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
     # Gold star centered at the tree tip (x=9, y=1..2)
@@ -604,10 +606,10 @@ def scene_noel(fr, f, night=False):
     put(fr, 4, 15, C["gold"], 255)
     rect(fr, 12, 14, 15, 15, C["fir2"], 255)
     put(fr, 13, 14, C["red"], 255)
-    draw_snowman(fr, 0, f, night=night)
 
 
 def scene_anomalie(fr, f, night=False):
+    draw_snowman(fr, 1, f, night=night)   # under the hill: feet sink into the snow
     ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
     for row in range(5, 10):
@@ -633,7 +635,6 @@ def scene_anomalie(fr, f, night=False):
     sprite(fr, DRONE_PEEK, 13, drone_y, drone_pal)
     if f in (112, 113, 198, 199, 200):
         rect(fr, 4, 6, 14, 6, C["cyan"], 255 if night else 180)
-    draw_snowman(fr, 1, f, night=night)
 
 
 def scene_invasion(fr, f, night=False):

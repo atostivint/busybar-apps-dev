@@ -821,10 +821,22 @@ class GeneratedArt(unittest.TestCase):
                      "doom_scene_anomalie.anim", "doom_night_scene_anomalie.anim"):
             with self.subTest(asset=name):
                 frame = gen.render(name, [0])[0]
-                for y in range(0, 14):
+                # y 0..12 must stay clear; the hill may start at y=13 there
+                for y in range(0, 13):
                     for x in range(19, 54):
                         self.assertEqual(frame[(y * gen.W + x) * 4 + 3], 0,
                                          f"{name} pixel ({x},{y}) not transparent")
+
+    def test_snowman_feet_sink_into_the_snow_hill(self):
+        # The ground is drawn over the snowman: at the snowman's column the
+        # lowest rows are snow, while the hat stays visible above the hill.
+        frame = gen.render("doom_scene_noel.anim", [0])[0]
+        hat = frame[(6 * gen.W + 63) * 4:(6 * gen.W + 63) * 4 + 4]
+        self.assertEqual(hat[3], 255)  # coal hat still visible
+        for y, expected in ((14, (168, 204, 242, 255)), (15, (235, 245, 255, 255))):
+            px = frame[(y * gen.W + 63) * 4:(y * gen.W + 63) * 4 + 4]
+            self.assertEqual(tuple(px), expected,
+                             f"snowman column x=63 y={y} not snow-covered")
 
     def test_fog_overlay_is_grey_and_limited_to_fog_banks(self):
         for f in (0, 100, 200, 299):
