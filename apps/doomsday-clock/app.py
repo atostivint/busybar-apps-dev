@@ -11,8 +11,12 @@ In the default --mode haunted, the clock shows normal cosy Christmas (NOEL)
 most of the time, interrupted by intermittent, escalating weirdness as
 --doomsday approaches: subtle digit bit-rot, cyan/red RGB ghosting, jitter,
 and occasional 1-minute outbursts into EVEIL, AGENTS, CRYPTO, or AGI
-before snapping right back to normal Christmas. --mode linear restores the
-continuous phase-by-phase progression.
+before snapping right back to normal Christmas. Calm minutes borrow the
+plain noel-clock look: muted-gold countdown corner and cozy one-shot events
+(peaceful sleigh, shooting star, twinkling gift) instead of the hijacked
+ones. Pressing the OK button forces 120 s of clean NOEL (--calm-seconds),
+which also wipes any glitch overlay left on screen. --mode linear restores
+the continuous phase-by-phase progression.
 
     python app.py                                   # bar over USB (10.0.4.20)
     python app.py --host 127.0.0.1:8321             # through busybar-manager
@@ -81,10 +85,18 @@ TIME_FONT = "extra_large"
 TIME_X, TIME_Y = 36, 8
 CORNER_FONT = "tiny"
 CORNER_X, CORNER_Y = 71, -1
-CORNER_COLOR = "#B96A5AFF"
+# Calm minutes get the muted gold of the plain noel-clock countdown; the salmon
+# tint is kept as a warning only on weird/glitch minutes.
+CORNER_COLOR = "#C9A063FF"
+CORNER_ALERT = "#B96A5AFF"
 
 # One-shot events, drawn last so they pass in front of the digits and overlay.
+# sleigh_cozy / star / gift are the calm-Christmas set; the hijacked sleigh,
+# booby-trapped present and worse only appear from phase 1 up.
 EVENTS = {
+    "sleigh_cozy": ("doom_sleigh_cozy.anim", 3.0),
+    "star": ("doom_star.anim", 2.25),
+    "gift": ("doom_gift.anim", 2.5),
     "robot": ("doom_robot.anim", 3.0),
     "crack": ("doom_crack.anim", 2.0),
     "static": ("doom_static.anim", 2.25),
@@ -98,7 +110,7 @@ EVENTS = {
 }
 
 PHASE_EVENTS = (
-    ("sleigh", "present"),
+    ("sleigh_cozy", "star", "gift"),
     ("sleigh", "present", "elves", "static", "hal"),
     ("sleigh", "present", "rudolph", "elves", "robot", "emp", "static", "hal"),
     ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static"),
@@ -825,7 +837,7 @@ class Layers:
 
 # ---- composing and posting a frame ------------------------------------------
 def scene(ready, text, corner, color, stack, overlay_id="overlay", events=(),
-          ghost=None, dx=0, dy=0):
+          ghost=None, dx=0, dy=0, corner_color=None):
     """Every element in one draw, bottom to top; optional ghosting and overlay."""
     elements = []
     stack_map = dict((eid, name) for eid, name, _x, _y in stack)
@@ -836,7 +848,7 @@ def scene(ready, text, corner, color, stack, overlay_id="overlay", events=(),
     if corner:
         elements.append({"id": "corner", "type": "text", "text": corner,
                          "font": CORNER_FONT, "x": CORNER_X, "y": CORNER_Y,
-                         "align": "top_right", "color": CORNER_COLOR})
+                         "align": "top_right", "color": corner_color or CORNER_COLOR})
     if ghost:
         elements.append({"id": "time_ghost", "type": "text", "text": text,
                          "font": TIME_FONT, "x": TIME_X + dx + 1, "y": TIME_Y + dy,
@@ -953,8 +965,10 @@ def frame_elements(layers, moment, args, start, doomsday, events=(), calm_overri
     layers.sync(stack, event_names=needed_events)
     corner = corner_for(moment, doomsday, progress, mode=args.corner,
                         phase=vp, weird=weird)
+    corner_color = CORNER_ALERT if (weird or vp > 0) else CORNER_COLOR
     elements = scene(layers.ready_ids, text, corner, color, stack,
-                     events=events, ghost=ghost, dx=dx, dy=dy)
+                     events=events, ghost=ghost, dx=dx, dy=dy,
+                     corner_color=corner_color)
     if args.back_screen == "on":
         elements.extend(back_elements(moment, doomsday, progress, args.chaos,
                                       visual_phase=vp, weird=weird,

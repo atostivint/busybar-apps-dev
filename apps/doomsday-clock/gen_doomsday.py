@@ -13,8 +13,10 @@ The screen is 72x16. Five looks tell one story, from cosy Christmas to the end:
     doom_sky_crypt / doom_scene_crypt        quantum hex rain, wireframe tree, P=NP
     doom_sky_fin / doom_scene_fin            neural data stream, HAL AI core, chrome snowman
 
-Two overlays play on top of the digits (low/high corruption) and three one-shot
-events (robot, crack, static burst) are drawn last by the app.
+Two overlays play on top of the digits (low/high corruption). One-shot events are
+drawn last by the app: a calm set for the NOEL phase (peaceful sleigh, shooting
+star, twinkling gift) and the hijacked ones (drone sleigh, booby-trapped present,
+robot, crack, static, HAL, elf-bots, EMP, panic banner, reindeer) from phase 1 up.
 
 All loops are 300 frames at 20 fps = 15 s, chosen to divide 60 s: a minute
 redraw restarts them exactly on the minute. Every moving term is periodic over
@@ -396,6 +398,9 @@ SNOWMAN_PAL = {
     "m": C["metal"], "d": C["steel"], "r": C["crimson"], "b": C["bone"], ".": None,
 }
 NIGHT_SNOWMAN_PAL = dict(SNOWMAN_PAL, h=C["steel"], c=C["amber"])
+# Calm phase keeps a real snowman at night too: a crimson Santa hat instead of
+# the coal one (invisible on the black night sky) or the steel robot helmet.
+NIGHT_SNOWMAN_NOEL_PAL = dict(SNOWMAN_PAL, h=C["crimson"])
 SLEIGH_PAL = {"r": C["crimson"], "g": C["gold"], ".": None}
 ELF_PAL = {"g": C["fir2"], "m": C["metal"], "r": C["crimson"], "d": C["steel"], ".": None}
 REINDEER_PAL = {"g": C["gold"], "t": C["trunk"], "r": C["crimson"], ".": None}
@@ -507,8 +512,12 @@ SKIES = {
 
 # ---- right-zone helper: T-800 snowman (x=59..67, y=6..15) -------------------
 def draw_snowman(fr, phase, f, night=False):
-    """T-800 Snowman at x=59..67, y=6..15 mutating across all 5 phases."""
-    pal = NIGHT_SNOWMAN_PAL if night else SNOWMAN_PAL
+    """Snowman at x=59..67, y=6..15 mutating across all 5 phases."""
+    if phase == 0:
+        # Calm Christmas keeps a real snowman at night: crimson Santa hat.
+        pal = NIGHT_SNOWMAN_NOEL_PAL if night else SNOWMAN_PAL
+    else:
+        pal = NIGHT_SNOWMAN_PAL if night else SNOWMAN_PAL
     if phase == 0:
         sprite(fr, SNOWMAN_NOEL, 59, 6, pal)
     elif phase == 1:
@@ -886,6 +895,41 @@ def event_rudolph(frames):
         frames.append(fr)
 
 
+# ---- calm-Christmas one-shots (phase 0 pool) --------------------------------
+def event_sleigh_cozy(frames):
+    """Santa's sleigh and reindeer cross the top, no drone in pursuit."""
+    for f in range(60):
+        fr = blank()
+        sx = -26 + int((f / 59.0) * 100)
+        sprite(fr, SLEIGH, sx, 3, SLEIGH_PAL)
+        frames.append(fr)
+
+
+def event_star(frames):
+    """A shooting star streaks across the upper sky, right to left."""
+    for f in range(45):
+        fr = blank()
+        x = 70 - int((f / 44.0) * 95)
+        y = 1 + (f * 6) // 44
+        if 0 <= x < W:
+            line(fr, x, y, min(W - 1, x + 7), max(0, y - 2), C["star"], 200)
+            put(fr, x, y, C["white"], 255)
+        frames.append(fr)
+
+
+def event_gift(frames):
+    """The gift at the tree's base twinkles softly; it never explodes."""
+    for f in range(50):
+        fr = blank()
+        tw = 0.5 + 0.5 * math.sin(2 * math.pi * f / 12.0)
+        rect(fr, 2, 14, 5, 15, C["crimson"], 255)
+        put(fr, 3, 14, C["gold"], 255)
+        put(fr, 4, 15, C["gold"], 255)
+        if tw > 0.35:
+            put(fr, 3, 13, C["star"], int(110 + 145 * tw))
+        frames.append(fr)
+
+
 # ---- build / verify ----------------------------------------------------------
 def frames_for(kind, frames=None, night=False):
     """Render `frames` (default: all FRAMES) of one loop."""
@@ -912,6 +956,9 @@ ASSETS["doom_robot.anim"] = ("event", event_robot)
 ASSETS["doom_crack.anim"] = ("event", event_crack)
 ASSETS["doom_static.anim"] = ("event", event_static)
 ASSETS["doom_sleigh.anim"] = ("event", event_sleigh)
+ASSETS["doom_sleigh_cozy.anim"] = ("event", event_sleigh_cozy)
+ASSETS["doom_star.anim"] = ("event", event_star)
+ASSETS["doom_gift.anim"] = ("event", event_gift)
 ASSETS["doom_hal.anim"] = ("event", event_hal)
 ASSETS["doom_elves.anim"] = ("event", event_elves)
 ASSETS["doom_emp.anim"] = ("event", event_emp)

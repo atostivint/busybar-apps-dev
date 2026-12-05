@@ -270,6 +270,38 @@ class CornerLabel(unittest.TestCase):
                     self.assertFalse(label.upper().startswith("DF"))
         self.assertEqual(app.corner_for(even, end, 95, "auto", phase=4, weird=True), "D25")
 
+    def test_corner_color_follows_weirdness_in_frame_elements(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in app.all_assets():
+                (Path(tmp) / name).write_bytes(b"x" * 100)
+            bar = mock.Mock()
+            args = app.build_parser().parse_args(
+                ["--mode", "haunted", "--chaos", "total", "--events", "off",
+                 "--night", "off", "--calm-button", "off"])
+            start = instant(2026, 11, 15, 0, 0)
+            doomsday = instant(2026, 12, 31, 23, 59)
+            for minute in range(0, 60, 7):
+                moment = instant(2026, 12, 5, 22, minute)
+                layers = app.Layers(bar, app.stack_for_phase(0), directory=Path(tmp))
+                elements, _progress, _led = app.frame_elements(
+                    layers, moment, args, start, doomsday)
+                hm = app.haunted_minute(moment, app.level_at(moment, start, doomsday),
+                                        False, "total")
+                corner = next(e for e in elements if e["id"] == "corner")
+                if hm["weird"] or hm["visual_phase"] > 0:
+                    self.assertEqual(corner["color"], app.CORNER_ALERT,
+                                     f"minute {minute}: {hm}")
+                else:
+                    self.assertEqual(corner["color"], app.CORNER_COLOR,
+                                     f"minute {minute}: {hm}")
+            # The OK calm override always gets the calm gold corner.
+            layers = app.Layers(bar, app.stack_for_phase(0), directory=Path(tmp))
+            moment = instant(2026, 12, 5, 22, 28)  # a phase_1 minute at this progress
+            elements, _p, _l = app.frame_elements(layers, moment, args, start, doomsday,
+                                                 calm_override=True)
+            corner = next(e for e in elements if e["id"] == "corner")
+            self.assertEqual(corner["color"], app.CORNER_COLOR)
+
 
 class LedAndBackScreen(unittest.TestCase):
     def test_led_color_per_phase(self):
@@ -349,6 +381,16 @@ class SceneOrder(unittest.TestCase):
         self.assertEqual(elements[-1]["id"], "event")
         self.assertFalse(elements[-1]["loop"])
         self.assertEqual(elements[-1]["timeout"], 4.0)
+
+    def test_corner_is_gold_by_default_and_alert_when_asked(self):
+        elements = app.scene({"sky"}, "12:34", "D12", "#FFFFFFFF", self.stack())
+        corner = next(e for e in elements if e["id"] == "corner")
+        self.assertEqual(corner["color"], app.CORNER_COLOR)
+        self.assertEqual(app.CORNER_COLOR, "#C9A063FF")  # the plain noel-clock gold
+        elements = app.scene({"sky"}, "12:34", "D12", "#FFFFFFFF", self.stack(),
+                             corner_color=app.CORNER_ALERT)
+        corner = next(e for e in elements if e["id"] == "corner")
+        self.assertEqual(corner["color"], app.CORNER_ALERT)
 
 
 class BarClient(unittest.TestCase):
@@ -480,8 +522,8 @@ class Events(unittest.TestCase):
         clock.return_value = 5.1
         self.assertTrue(events.is_due())
         eid, name, duration = events.pick(10, now=5.1)
-        self.assertEqual(eid, "sleigh")
-        self.assertEqual(name, "doom_sleigh.anim")
+        self.assertEqual(eid, "sleigh_cozy")
+        self.assertEqual(name, "doom_sleigh_cozy.anim")
         self.assertAlmostEqual(events.due_at, 5.1 + duration + 5.0)
 
     def test_new_events_are_registered_and_missile_replaced_by_hal(self):
@@ -492,9 +534,19 @@ class Events(unittest.TestCase):
         self.assertNotIn("missile", app.EVENTS)
         self.assertNotIn("doom_missile.anim", app.all_assets())
         self.assertIn("doom_hal.anim", app.all_assets())
-        self.assertIn("present", app.PHASE_EVENTS[0])
         self.assertIn("rudolph", app.PHASE_EVENTS[2])
         self.assertIn("hal", app.PHASE_EVENTS[1])
+
+    def test_calm_phase_pool_is_cozy_only(self):
+        # Phase 0 must not fire the hijacked sleigh or the booby-trapped present.
+        self.assertEqual(set(app.PHASE_EVENTS[0]), {"sleigh_cozy", "star", "gift"})
+        for eid in app.PHASE_EVENTS[0]:
+            self.assertIn(app.EVENTS[eid][0], app.all_assets())
+        self.assertNotIn("sleigh", app.PHASE_EVENTS[0])
+        self.assertNotIn("present", app.PHASE_EVENTS[0])
+        # The creepy ones stay available from phase 1 up.
+        self.assertIn("sleigh", app.PHASE_EVENTS[1])
+        self.assertIn("present", app.PHASE_EVENTS[1])
 
     def test_trigger_times_and_hourly_phase_two_plus(self):
         for hour, minute in ((23, 59), (0, 0), (11, 11), (22, 22)):
@@ -695,6 +747,20 @@ class GeneratedArt(unittest.TestCase):
             with self.subTest(asset=name):
                 frames = gen.render(name, [0])
                 self.assertEqual(len(frames[0]), 72 * 16 * 4)
+
+    def test_calm_night_snowman_wears_a_santa_hat_not_a_robot_helmet(self):
+        frame = gen.render("doom_night_scene_noel.anim", [0])[0]
+        # Hat row y=6, x=61..65: crimson Santa hat (R high, B low), not steel grey.
+        idx = (6 * gen.W + 63) * 4
+        r, g, b, a = frame[idx:idx + 4]
+        self.assertEqual(a, 255)
+        self.assertGreater(r, 200)
+        self.assertLess(b, 80)
+        # Day calm keeps the coal hat.
+        frame = gen.render("doom_scene_noel.anim", [0])[0]
+        r, g, b, a = frame[idx:idx + 4]
+        self.assertLess(r, 80)
+        self.assertLess(b, 80)
 
     def test_right_edge_gauge_is_removed(self):
         for name in ("doom_scene_noel.anim", "doom_scene_anomalie.anim",
