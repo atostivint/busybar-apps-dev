@@ -7,8 +7,8 @@ only the generic "bicycle1" container layout is shared with the other apps.
 
 The screen is 72x16. Five looks tell one story, from cosy Christmas to the end:
 
-    doom_sky_noel / doom_scene_noel          snow, fir tree, gold star
-    doom_sky_anomalie / doom_scene_anomalie  snow falling up, observer drone
+    doom_sky_noel / doom_scene_noel          drifting snowdrifts (noel-clock model), fir tree, gold star
+    doom_sky_anomalie / doom_scene_anomalie  grey fog + TV-static noise, observer drone
     doom_sky_invasion / doom_scene_invasion  code rain, robot with red eyes
     doom_sky_crypt / doom_scene_crypt        quantum hex rain, wireframe tree, P=NP
     doom_sky_fin / doom_scene_fin            neural data stream, HAL AI core, chrome snowman
@@ -415,8 +415,46 @@ def _sos_on(f):
 
 
 # ---- skies ------------------------------------------------------------------
+# Calm snow = the plain noel-clock model: soft organic snowdrift bands drifting
+# in the sky (no falling point flakes — 64 dots on 72x16 read as noise, not snow).
+# All temporal terms are integer cycles over FRAMES, so the loop is seamless.
+NEIGE_DRIFT = dict(base=11.0, amps=[1.4, 0.8, 0.4], cycs=[2, 3, 5],
+                   wls=[26.0, 9.0, 4.5], phases=[0.0, 1.1, 2.7])
+
+
+def drift_top(x, f, d):
+    """Top contour (y) of a snowdrift band at column x, frame f."""
+    t = d["base"]
+    for a, c, wl, ph in zip(d["amps"], d["cycs"], d["wls"], d["phases"]):
+        t += a * math.sin(2 * math.pi * c * f / FRAMES + x * (2 * math.pi / wl) + ph)
+    return t
+
+
+def snowdrift_bands(fr, f, night=False):
+    """Drifting snowdrift bands, clamped out of the time-glyph band (x 19..53)
+    and the corner countdown (x 53..70, y<=5), and to y<12 (the scene's ground
+    hill owns rows 12..15). White crest, ice-blue shadow line, white base."""
+    for x in range(W):
+        top = int(round(drift_top(x, f, NEIGE_DRIFT)))
+        if 19 <= x <= 53:
+            top = max(top, 13)
+        if 53 <= x <= 70:
+            top = max(top, 6)
+        for y in range(max(0, top), 12):
+            depth = y - top
+            col = C["snow"] if (depth < 1 or depth >= 3) else C["snow_shadow"]
+            put(fr, x, y, col, 255 if night else 128)
+
+
 def sky_noel(fr, f, night=False):
-    fill(fr, C["black"] if night else C["navy"])
+    if night:
+        fill(fr, C["black"])
+    else:
+        # Same vertical gradient as the plain noel-clock day sky.
+        for y in range(H):
+            t = y / (H - 1)
+            col = tuple(int(a + (b - a) * t) for a, b in zip((34, 52, 88), (12, 22, 46))) + (255,)
+            rect(fr, 0, y, W - 1, y, col)
     for y in range(H):
         for x in range(W):
             if noise(0, x, y, 3) < 0.06:
@@ -425,22 +463,7 @@ def sky_noel(fr, f, night=False):
                         put(fr, x, y, C["star"], 255)
                 else:
                     put(fr, x, y, C["star"], int(60 + 110 * (0.5 + 0.5 * math.sin(2 * math.pi * f / 300 + x))))
-    # Natural snowfall: varied size, speed, brightness, and a gentle sinusoidal
-    # sway per flake. The sway oscillates instead of wrapping, so a flake never
-    # teleports from one side of the screen to the other.
-    rng = random.Random(11)
-    for _ in range(64):
-        x0, y0 = rng.randrange(W), rng.randrange(H)
-        speed = rng.choice((4, 6, 8, 10, 13))            # px per 15 s loop
-        sway = rng.choice((0, 1, 2))                      # sway amplitude in px
-        phase = rng.uniform(0, math.tau)
-        alpha = rng.choice((180, 220, 255)) if night else rng.choice((100, 140, 180, 220))
-        big = rng.random() < 0.3
-        y = move(y0, speed, H)
-        x = max(0, min(W - 1, x0 + int(round(sway * math.sin(2 * math.pi * f / FRAMES + phase)))))
-        put(fr, x, y, C["ice"], alpha)
-        if big:
-            put(fr, x, (y + 1) % H, C["ice"], max(0, alpha - 60))
+    snowdrift_bands(fr, f, night=night)
 
 
 def sky_anomalie(fr, f, night=False):
@@ -454,13 +477,17 @@ def sky_anomalie(fr, f, night=False):
             a = int((80 if night else 50) * math.sin(math.pi * i / 12.0))
             if a > 0:
                 rect(fr, x, y0, x, y0 + 1, C["fog"], a)
-    rng = random.Random(23)
-    for _ in range(44):
-        x0, y0, speed = rng.randrange(W), rng.randrange(H), rng.choice((1, 2, 4))
-        sway = rng.choice((0, 1, 2))
-        y = move(y0, -speed * 16, H)
-        x = max(0, min(W - 1, x0 + int(round(sway * math.sin(2 * math.pi * f / FRAMES + x0)))))
-        put(fr, x, y, C["ice"], 255 if night else 130)
+    # The weird effect is TV static ("neige statique"), not snow: sparse noise
+    # pixels that flicker every frame (noise() is periodic over FRAMES, so the
+    # loop stays seamless). The corner countdown stays readable.
+    for y in range(H):
+        for x in range(W):
+            if x >= 53 and y <= 5:
+                continue
+            n = noise(f, x, y, 7)
+            if n > (0.84 if night else 0.90):
+                a = int(90 + 160 * noise(f, x, y, 8))
+                put(fr, x, y, C["bone"] if n > 0.95 else C["white"], a)
     for band in (37, 38, 112, 113, 114, 198, 199, 200, 261):
         if f == band:
             y = (band // 7) % H

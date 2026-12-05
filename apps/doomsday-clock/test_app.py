@@ -835,36 +835,51 @@ class GeneratedArt(unittest.TestCase):
                         self.assertEqual(frame[(y * gen.W + x) * 4 + 3], 0,
                                          f"{name} pixel ({x},{y}) not transparent")
 
-    def test_snowfall_sways_instead_of_teleporting(self):
-        # Regression: sky flakes used to wrap horizontally (move(x0, drift, W)),
-        # so a flake teleported from one screen edge to the other. Now x only
-        # sways ±2 px around x0 and y advances at most 1 px per frame, so every
-        # snow pixel of frame f+1 (below the top wrap rows) must have a snow
-        # pixel of frame f within |dx|<=2 and dy in (0, 1).
-        ice = gen.C["ice"][:3]
-        # sky_anomalie paints full-width glitch bands on a few one-off frames;
-        # skip pairs touching them (they legitimately overwrite snow pixels).
-        band_frames = {37, 38, 112, 113, 114, 198, 199, 200, 261}
+    def test_calm_sky_uses_drifting_bands_not_point_flakes(self):
+        # The calm sky borrows the plain noel-clock model: soft drifting
+        # snowdrift bands, no falling point flakes (dots on 72x16 read as
+        # noise). Check the band painter directly (night paints opaque, so
+        # exact colours): bands must exist but stay out of the digit band
+        # (x 19..53) and the corner countdown (x 53..70, y<=5).
+        snow_cols = {gen.C["snow"][:3], gen.C["snow_shadow"][:3]}
+        fr = gen.blank()
+        gen.snowdrift_bands(fr, 0, night=True)
+        band_px = {(x, y) for y in range(gen.H) for x in range(gen.W)
+                   if tuple(fr[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]) in snow_cols}
+        self.assertTrue(band_px, "no snowdrift bands painted")
+        for x, y in band_px:
+            self.assertFalse(19 <= x <= 53, f"band pixel in digit band at ({x},{y})")
+            self.assertFalse(53 <= x <= 70 and y <= 5, f"band pixel over corner at ({x},{y})")
+        # ...and the rendered calm skies really contain bright band pixels on
+        # the side strips (outside the digit band).
+        for name in ("doom_sky_noel.anim", "doom_night_sky_noel.anim"):
+            with self.subTest(asset=name):
+                frame = gen.render(name, [0])[0]
+                bright = sum(1 for y in range(12)
+                             for x in list(range(0, 19)) + list(range(54, gen.W))
+                             if sum(frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]) > 250)
+                self.assertGreater(bright, 20, f"{name}: no drift bands in the side strips")
 
-        def snow_pixels(frame):
+    def test_anomalie_sky_flickers_static_not_snow(self):
+        # Weird minutes use TV-static noise, not falling flakes: no ice-blue
+        # flake pixels, but bright noise pixels that change every frame.
+        # (put() blends alpha over the opaque background, so classify by
+        # brightness: static >= ~279, fog <= ~170, glitch bands < 250 off-band.)
+        def bright_noise(frame):
             return {(x, y) for y in range(gen.H) for x in range(gen.W)
-                    if tuple(frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]) == ice}
+                    if sum(frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]) > 250}
 
-        for name, dy in (("doom_sky_noel.anim", (-1, 0)),      # falling snow
-                         ("doom_sky_anomalie.anim", (0, 1))):   # rising snow
-            for f in range(0, gen.FRAMES - 1, 37):
-                if f in band_frames or f + 1 in band_frames:
-                    continue
-                with self.subTest(asset=name, frame=f):
-                    prev = snow_pixels(gen.render(name, [f])[0])
-                    cur = snow_pixels(gen.render(name, [f + 1])[0])
-                    for x, y in cur:
-                        if y < 2 or y > gen.H - 3:
-                            continue  # may have wrapped top <-> bottom
-                        near = any(abs(px - x) <= 2 and py - y in dy
-                                   for px, py in prev)
-                        self.assertTrue(near, f"{name} frame {f+1}: flake at ({x},{y}) "
-                                              f"has no predecessor in frame {f}")
+        frames = {f: gen.render("doom_sky_anomalie.anim", [f])[0] for f in (0, 1, 150)}
+        for f, frame in frames.items():
+            with self.subTest(frame=f):
+                for y in range(gen.H):
+                    for x in range(gen.W):
+                        r, g, b = frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]
+                        self.assertFalse(b >= 140 and b - r >= 25,
+                                         f"ice flake pixel in sky_anomalie frame {f} at ({x},{y})")
+                self.assertTrue(bright_noise(frame), "no static noise pixels")
+        self.assertNotEqual(bright_noise(frames[0]), bright_noise(frames[1]),
+                            "static noise does not flicker between frames")
 
     def test_snowman_stands_on_the_snow_hill(self):
         # The snowman is drawn one row up (y=5..14) and the hill dips to y=15

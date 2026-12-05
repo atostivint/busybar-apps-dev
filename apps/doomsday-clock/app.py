@@ -12,7 +12,7 @@ most of the time, interrupted by intermittent, escalating weirdness as
 --doomsday approaches: subtle digit bit-rot, cyan/red RGB ghosting, jitter,
 and occasional 1-minute outbursts into EVEIL, AGENTS, CRYPTO, or AGI
 before snapping right back to normal Christmas. Calm minutes borrow the
-plain noel-clock look: organic snow hill and natural snowfall, muted-gold
+plain noel-clock look: organic snow hill and drifting snowdrift bands, muted-gold
 countdown corner, and cozy one-shot events (peaceful sleigh, shooting star,
 twinkling gift) instead of the hijacked ones; subtle glitch minutes get a
 visible grey fog drifting over the digits. Pressing the OK button forces
