@@ -12,11 +12,14 @@ most of the time, interrupted by intermittent, escalating weirdness as
 --doomsday approaches: subtle digit bit-rot, cyan/red RGB ghosting, jitter,
 and occasional 1-minute outbursts into EVEIL, AGENTS, CRYPTO, or AGI
 before snapping right back to normal Christmas. Calm minutes borrow the
-plain noel-clock look: muted-gold countdown corner and cozy one-shot events
-(peaceful sleigh, shooting star, twinkling gift) instead of the hijacked
-ones. Pressing the OK button forces 120 s of clean NOEL (--calm-seconds),
-which also wipes any glitch overlay left on screen. --mode linear restores
-the continuous phase-by-phase progression.
+plain noel-clock look: organic snow hill and natural snowfall, muted-gold
+countdown corner, and cozy one-shot events (peaceful sleigh, shooting star,
+twinkling gift) instead of the hijacked ones; subtle glitch minutes get a
+visible grey fog drifting over the digits. Pressing the OK button forces
+120 s of clean NOEL (--calm-seconds), which also wipes any glitch overlay
+left on screen; pressing Start/Pause toggles a full reset that pins the
+doomsday level to 0 until pressed again. --mode linear restores the
+continuous phase-by-phase progression.
 
     python app.py                                   # bar over USB (10.0.4.20)
     python app.py --host 127.0.0.1:8321             # through busybar-manager
@@ -292,7 +295,7 @@ def haunted_minute(moment, progress, hour12, chaos="total", seed=None):
             text = rng.choice(CORRUPT[1])
         return {
             "visual_phase": 0, "text": text, "ghost": ghost,
-            "dx": 0, "dy": dy, "overlay": "doom_overlay_low.anim",
+            "dx": 0, "dy": dy, "overlay": "doom_fog.anim",
             "weird": True, "kind": sub,
         }
 
@@ -395,7 +398,7 @@ def stack_for(level, night=False):
 
 def all_assets():
     """Every asset file the app may upload across day/night and events."""
-    names = set()
+    names = {"doom_fog.anim"}
     for level in (0.0, 25.0, 50.0, 75.0, 100.0):
         for night in (False, True):
             for _eid, name, _x, _y in stack_for(level, night=night):
@@ -428,9 +431,9 @@ def trigger_event_for(moment, progress, choice=random.choice):
 
 
 def back_elements(moment, doomsday, level, chaos="total", visual_phase=None,
-                  weird=False, calm_override=False):
+                  weird=False, calm_override=False, reset=False):
     """160x80 greyscale OLED 'SANTA.AI Monitor' elements."""
-    vp = 0 if calm_override else (phase_at(level) if visual_phase is None else visual_phase)
+    vp = 0 if (calm_override or reset) else (phase_at(level) if visual_phase is None else visual_phase)
     christmas = christmas_for(doomsday)
     if moment.month == 12 and moment.day == 25:
         eta = "XMAS: TODAY!"
@@ -444,7 +447,12 @@ def back_elements(moment, doomsday, level, chaos="total", visual_phase=None,
         eta = f"XMAS: {moment.year}"
 
     rng = random.Random(minute_seed(moment))
-    if calm_override:
+    if reset:
+        phase_line = "RESET"
+        status_line = "DOOMSDAY: 0% [MANUAL]"
+        log_line = rng.choice(BACK_LOGS[0])
+        bar_level = 0.0
+    elif calm_override:
         phase_line = "HUMAN OVERRIDE"
         status_line = "OK: CLOCK RESTORED"
         log_line = rng.choice(BACK_LOGS[0])
@@ -934,11 +942,14 @@ class Events:
         self.due_at = now + delay
 
 
-def frame_elements(layers, moment, args, start, doomsday, events=(), calm_override=False):
+def frame_elements(layers, moment, args, start, doomsday, events=(),
+                   calm_override=False, reset=False):
     """Everything the minute tick and the event fire need, computed once."""
     progress = level_at(moment, start, doomsday,
                         override=args.level, wobble=args.wobble)
-    if calm_override:
+    if reset:
+        progress = 0.0
+    if calm_override or reset:
         vp = 0
         text = clock_text(moment, args.hour12)
         ghost, dx, dy = None, 0, 0
@@ -972,8 +983,8 @@ def frame_elements(layers, moment, args, start, doomsday, events=(), calm_overri
     if args.back_screen == "on":
         elements.extend(back_elements(moment, doomsday, progress, args.chaos,
                                       visual_phase=vp, weird=weird,
-                                      calm_override=calm_override))
-    led_color = (None if (calm_override or args.led != "on")
+                                      calm_override=calm_override, reset=reset))
+    led_color = (None if (calm_override or reset or args.led != "on")
                  else led_color_for(progress, has_event=bool(events), phase=vp))
     return elements, progress, led_color
 
@@ -1030,6 +1041,9 @@ def build_parser():
                         help="hardware button to force instant calm NOEL mode (default: %(default)s)")
     parser.add_argument("--calm-seconds", type=float, default=120.0, metavar="S",
                         help="seconds to stay in calm human override after button press (default: %(default)s)")
+    parser.add_argument("--reset-button", choices=("ok", "start", "back", "off"), default="start",
+                        help="hardware button that toggles a full reset: the doomsday level is "
+                             "pinned to 0 (calm NOEL) until pressed again (default: %(default)s)")
     return parser
 
 
@@ -1040,6 +1054,7 @@ def startup_message(bar, args, start, doomsday, level):
             f"back={args.back_screen} start={start:%Y-%m-%d} "
             f"doomsday={doomsday:%Y-%m-%d} chaos={args.chaos} "
             f"events={args.events} calm={args.calm_button}/{args.calm_seconds:.0f}s "
+            f"reset={args.reset_button} "
             f"time={'12h' if args.hour12 else '24h'}")
 
 
@@ -1051,6 +1066,17 @@ def _post_frame(bar, shown_ids, elements, led_color):
     if draw_scene(bar, elements, led_color=led_color):
         return True, {e["id"] for e in elements}
     return False, shown_ids
+
+
+def make_listeners(args, base, wake_event):
+    """One listener per configured hardware button: 'calm' (timed override) and
+    'reset' (toggle pinning the doomsday level to 0). Same button twice = once."""
+    buttons = {}
+    if args.calm_button != "off":
+        buttons["calm"] = ButtonListener(base, button=args.calm_button, wake_event=wake_event)
+    if args.reset_button != "off" and args.reset_button != args.calm_button:
+        buttons["reset"] = ButtonListener(base, button=args.reset_button, wake_event=wake_event)
+    return buttons
 
 
 def main(argv=None):
@@ -1068,9 +1094,9 @@ def main(argv=None):
     layers = Layers(bar, stack_for_phase(initial_phase, night=night))
     events = Events((args.event_min, args.event_max), enabled=args.events == "on")
     wake_event = threading.Event()
-    buttons = (ButtonListener(bar.base, button=args.calm_button, wake_event=wake_event)
-               if args.calm_button != "off" else None)
+    buttons = make_listeners(args, bar.base, wake_event)
     calm_until = 0.0
+    reset_active = False
     print(startup_message(bar, args, start, args.doomsday, level), flush=True)
     shown_ids = set()
     try:
@@ -1080,7 +1106,7 @@ def main(argv=None):
         minute_at = time.monotonic()  # draw at once: the bar is blank at startup
         while True:
             now = time.monotonic()
-            calm_active = now < calm_until
+            calm_active = reset_active or now < calm_until
             due = None if calm_active else events.next_due()
             wake = minute_at if due is None else min(minute_at, due)
             if wake > now:
@@ -1088,17 +1114,29 @@ def main(argv=None):
             wake_event.clear()
             now = time.monotonic()
 
-            if buttons is not None and buttons.pressed() > 0:
-                calm_until = now + args.calm_seconds
+            if buttons.get("reset") is not None and buttons["reset"].pressed() > 0:
+                reset_active = not reset_active
+                print(f"reset button: doomsday level "
+                      f"{'pinned to 0' if reset_active else 'released'}", flush=True)
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=(), calm_override=True)
+                    events=(), calm_override=reset_active, reset=reset_active)
                 _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if now >= minute_at - 0.001:
                     minute_at = time.monotonic() + seconds_to_next_minute()
                 continue
 
-            calm_active = now < calm_until
+            if buttons.get("calm") is not None and buttons["calm"].pressed() > 0:
+                calm_until = now + args.calm_seconds
+                elements, level, led_color = frame_elements(
+                    layers, datetime.now(), args, start, args.doomsday,
+                    events=(), calm_override=True, reset=reset_active)
+                _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
+                if now >= minute_at - 0.001:
+                    minute_at = time.monotonic() + seconds_to_next_minute()
+                continue
+
+            calm_active = reset_active or now < calm_until
             if now >= minute_at - 0.001:
                 moment = datetime.now()
                 trig_eid = (trigger_event_for(moment, level)
@@ -1106,7 +1144,7 @@ def main(argv=None):
                 trig_events = (EVENTS[trig_eid],) if trig_eid else ()
                 elements, level, led_color = frame_elements(
                     layers, moment, args, start, args.doomsday,
-                    events=trig_events, calm_override=calm_active)
+                    events=trig_events, calm_override=calm_active, reset=reset_active)
                 ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if ok and trig_events:
                     events.defer(trig_events[0][1], time.monotonic())
@@ -1123,8 +1161,8 @@ def main(argv=None):
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        if buttons is not None:
-            buttons.stop()
+        for listener in buttons.values():
+            listener.stop()
         bar.clear()
     return 0
 

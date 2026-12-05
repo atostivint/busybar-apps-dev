@@ -249,6 +249,7 @@ C = {
     "black": (0, 0, 0, 255), "bone": (240, 236, 220, 255),
     "coal": (34, 38, 48, 255),
     "carrot": (255, 130, 20, 255), "dark_red": (90, 12, 16, 255),
+    "snow_shadow": (168, 204, 242, 255), "fog": (172, 180, 192, 255),
 }
 
 # Shared 11x12 silhouette across all 5 phases (placed at x=4, y=2 -> x=4..14, y=2..13)
@@ -424,16 +425,33 @@ def sky_noel(fr, f, night=False):
                         put(fr, x, y, C["star"], 255)
                 else:
                     put(fr, x, y, C["star"], int(60 + 110 * (0.5 + 0.5 * math.sin(2 * math.pi * f / 300 + x))))
+    # Natural snowfall: varied size, speed, brightness and a gentle sideways
+    # sway per flake, instead of one uniform speed for all of them.
     rng = random.Random(11)
-    for _ in range(48):
-        x0, y0, speed, drift = rng.randrange(W), rng.randrange(H), rng.choice((1, 2, 3)), rng.choice((-1, 0, 1))
-        y = move(y0, speed * 16, H)
-        x = move(x0, drift * W, W)
-        put(fr, x, y, C["ice"], 255 if night else 150)
+    for _ in range(64):
+        x0, y0 = rng.randrange(W), rng.randrange(H)
+        speed = rng.choice((4, 6, 8, 10, 13))            # px per 15 s loop
+        drift = rng.choice((-2, -1, 0, 1, 2))             # sway px per loop
+        alpha = rng.choice((180, 220, 255)) if night else rng.choice((100, 140, 180, 220))
+        big = rng.random() < 0.3
+        y = move(y0, speed, H)
+        x = move(x0, drift, W)
+        put(fr, x, y, C["ice"], alpha)
+        if big:
+            put(fr, x, (y + 1) % H, C["ice"], max(0, alpha - 60))
 
 
 def sky_anomalie(fr, f, night=False):
     fill(fr, C["black"] if night else (7, 19, 26, 255))
+    # Grey fog banks drifting sideways, like freezing mist (visible brouillard).
+    for bank in range(3):
+        y0 = 4 + bank * 5
+        off = move(bank * 31 + 8, 5 + bank * 3, W + 20) - 10
+        for i in range(12):
+            x = (off + i) % W
+            a = int((80 if night else 50) * math.sin(math.pi * i / 12.0))
+            if a > 0:
+                rect(fr, x, y0, x, y0 + 1, C["fog"], a)
     rng = random.Random(23)
     for _ in range(44):
         x0, y0, speed = rng.randrange(W), rng.randrange(H), rng.choice((1, 2, 4))
@@ -544,14 +562,31 @@ def draw_snowman(fr, phase, f, night=False):
 
 
 # ---- scenes (left x=0..17 + right x=59..67; x=18..55 stays open for digits) --
-def ground(fr, color, alpha=255, height=14):
+def hill_top(x, base=13):
+    """Organic snow-hill contour: layered sines of x only, so the ground is
+    static but never a regular sawtooth (same model as the plain noel-clock)."""
+    t = base
+    t += 0.6 * math.sin(2 * math.pi * x / 18.0)
+    t += 0.4 * math.sin(2 * math.pi * x / 7.0 + 1.1)
+    t += 0.25 * math.sin(2 * math.pi * x / 4.0 + 2.3)
+    return int(round(t))
+
+
+def ground(fr, night=False):
+    """Static snow hill: bright crest, ice-blue shadow line, snow base.
+    The digit band (x 19..53) is clamped down so the clock stays readable."""
+    alpha = 255 if night else 225
     for x in range(W):
-        y = height + (1 if (x % 7) in (0, 1) else 0)
-        rect(fr, x, min(y, H - 1), x, H - 1, color, alpha)
+        top = hill_top(x)
+        if 19 <= x <= 53:
+            top = max(top, 14)
+        for y in range(max(0, top), H):
+            col = C["snow_shadow"] if y - top == 1 else C["snow"]
+            put(fr, x, y, col, alpha)
 
 
 def scene_noel(fr, f, night=False):
-    ground(fr, C["snow"], 255 if night else 210)
+    ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
     # Gold star centered at the tree tip (x=9, y=1..2)
     put(fr, 9, 1, C["gold"], 255)
@@ -573,7 +608,7 @@ def scene_noel(fr, f, night=False):
 
 
 def scene_anomalie(fr, f, night=False):
-    ground(fr, C["snow"], 255 if night else 170)
+    ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
     for row in range(5, 10):
         if noise(f, row, 2, 12) > 0.78:
@@ -694,6 +729,19 @@ def overlay_high(fr, f):
             rx = random.Random(f + i * 7).randrange(19, 54)
             ry = random.Random(f + i * 13).randrange(8, 16)
             put(fr, rx, ry, C["bone"], 170)
+
+
+def fog_overlay(fr, f):
+    """Grey fog banks drifting across the digits: the visible 'brouillard' of a
+    subtle glitch minute. Soft alpha, wide banks, seamless over 300 frames."""
+    for bank in range(3):
+        y0 = 5 + bank * 4
+        off = move(bank * 24 + 5, 6 + bank * 2, W + 24) - 12
+        for i in range(14):
+            x = (off + i) % W
+            a = int(70 * math.sin(math.pi * i / 14.0))
+            if a > 0:
+                rect(fr, x, y0, x, y0 + 1, C["fog"], a)
 
 
 # ---- one-shot events ---------------------------------------------------------
@@ -952,6 +1000,7 @@ for _phase in SKIES:
     ASSETS[f"doom_night_scene_{_phase}.anim"] = ("loop", None)
 ASSETS["doom_overlay_low.anim"] = ("loop", "overlay_low")
 ASSETS["doom_overlay_high.anim"] = ("loop", "overlay_high")
+ASSETS["doom_fog.anim"] = ("loop", "fog_overlay")
 ASSETS["doom_robot.anim"] = ("event", event_robot)
 ASSETS["doom_crack.anim"] = ("event", event_crack)
 ASSETS["doom_static.anim"] = ("event", event_static)
@@ -985,6 +1034,14 @@ def render(name, frames=None):
             fr = blank()
             f_index = f % FRAMES
             fn(fr, f_index)
+            out.append(fr)
+        return out
+    if name == "doom_fog.anim":
+        out = []
+        for f in (range(FRAMES) if frames is None else frames):
+            fr = blank()
+            f_index = f % FRAMES
+            fog_overlay(fr, f_index)
             out.append(fr)
         return out
     out = []

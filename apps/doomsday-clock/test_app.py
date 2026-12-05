@@ -142,6 +142,16 @@ class HauntedMode(unittest.TestCase):
                          for s in range(400))
         self.assertGreater(high_weird, low_weird)
 
+    def test_subtle_weird_minutes_use_grey_fog_overlay(self):
+        moment = instant(2026, 12, 5, 22, 0)
+        saw = set()
+        for seed in range(400):
+            r = app.haunted_minute(moment, 40, False, "total", seed=seed)
+            if r["weird"] and r["visual_phase"] == 0:
+                saw.add(r["overlay"])
+        self.assertTrue(saw)
+        self.assertEqual(saw, {"doom_fog.anim"})
+
     def test_haunted_minute_is_deterministic(self):
         moment = instant(2026, 12, 15, 12, 34)
         a = app.haunted_minute(moment, 45, False, "total", seed=123)
@@ -638,16 +648,18 @@ class ButtonOverride(unittest.TestCase):
     def test_main_button_press_wakes_clears_event_and_draws_calm_noel(self):
         fake_bar = mock.Mock()
         fake_bar.draw.return_value = "ok"
-        fake_listener = mock.Mock()
+        calm_listener = mock.Mock()
+        reset_listener = mock.Mock()
+        reset_listener.pressed.return_value = 0
         # 1st check (before first minute draw): 0 -> draws minute+trigger;
         # 2nd check (woken by button press mid-event): 1 -> wipes event and draws calm NOEL;
         # 3rd wait raises KeyboardInterrupt.
-        fake_listener.pressed.side_effect = [0, 1]
+        calm_listener.pressed.side_effect = [0, 1]
         fake_event = mock.Mock()
         fake_event.wait.side_effect = [None, KeyboardInterrupt]
         with mock.patch("app.Bar", return_value=fake_bar), \
              mock.patch("app.bootstrap_assets"), \
-             mock.patch("app.ButtonListener", return_value=fake_listener), \
+             mock.patch("app.ButtonListener", side_effect=[calm_listener, reset_listener]), \
              mock.patch("app.threading.Event", return_value=fake_event), \
              mock.patch("app.trigger_event_for", return_value="hal"):
             code = app.main(["--host", "bar.test", "--level", "100", "--chaos", "total",
@@ -665,6 +677,56 @@ class ButtonOverride(unittest.TestCase):
         back_texts = [e["text"] for e in last_elements if e.get("display") == "back" and e["type"] == "text"]
         self.assertIn("HUMAN OVERRIDE", back_texts)
         self.assertIn("OK: CLOCK RESTORED", back_texts)
+
+    def test_reset_button_pins_doomsday_level_to_zero(self):
+        fake_bar = mock.Mock()
+        fake_bar.draw.return_value = "ok"
+        reset_listener = mock.Mock()
+        reset_listener.pressed.side_effect = [1, 0, 0]   # one press, then nothing
+        fake_event = mock.Mock()
+        fake_event.wait.side_effect = [None, None, KeyboardInterrupt]
+        with mock.patch("app.Bar", return_value=fake_bar), \
+             mock.patch("app.bootstrap_assets"), \
+             mock.patch("app.ButtonListener", return_value=reset_listener), \
+             mock.patch("app.threading.Event", return_value=fake_event):
+            code = app.main(["--host", "bar.test", "--level", "100", "--chaos", "total",
+                             "--events", "off", "--night", "off",
+                             "--calm-button", "off", "--reset-button", "start"])
+        self.assertEqual(code, 0)
+        # The frame drawn right after the reset press is a clean level-0 NOEL frame.
+        elements, kwargs = fake_bar.draw.call_args.args[0], fake_bar.draw.call_args.kwargs
+        front_ids = [e["id"] for e in elements if e.get("display", "front") == "front"]
+        self.assertEqual(front_ids, ["sky", "scene", "corner", "time"])
+        self.assertEqual(elements[0]["path"], "doom_sky_noel.anim")
+        corner = next(e for e in elements if e["id"] == "corner")
+        self.assertEqual(corner["color"], app.CORNER_COLOR)
+        self.assertNotIn("led_notification_color", kwargs)
+        back_texts = [e["text"] for e in elements if e.get("display") == "back" and e["type"] == "text"]
+        self.assertIn("RESET", back_texts)
+        self.assertIn("DOOMSDAY: 0% [MANUAL]", back_texts)
+
+    def test_frame_elements_reset_forces_level_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in app.all_assets():
+                (Path(tmp) / name).write_bytes(b"x" * 100)
+            bar = mock.Mock()
+            layers = app.Layers(bar, app.stack_for_phase(4), directory=Path(tmp))
+            args = app.build_parser().parse_args([
+                "--mode", "haunted", "--level", "100", "--chaos", "total",
+                "--events", "off", "--night", "off", "--calm-button", "off",
+            ])
+            start = instant(2026, 11, 15, 0, 0)
+            doomsday = instant(2026, 12, 31, 23, 59)
+            moment = instant(2026, 12, 24, 23, 15)
+            elements, progress, led_color = app.frame_elements(
+                layers, moment, args, start, doomsday, reset=True)
+        self.assertEqual(progress, 0.0)
+        self.assertIsNone(led_color)
+        front = [e for e in elements if e.get("display", "front") == "front"]
+        self.assertEqual([e["id"] for e in front], ["sky", "scene", "corner", "time"])
+        self.assertEqual(front[0]["path"], "doom_sky_noel.anim")
+        back_texts = [e["text"] for e in elements if e.get("display") == "back" and e["type"] == "text"]
+        self.assertIn("RESET", back_texts)
 
 
 class DrawLoop(unittest.TestCase):
@@ -691,7 +753,8 @@ class Startup(unittest.TestCase):
              mock.patch("app.bootstrap_assets"), \
              mock.patch("app.threading.Event", return_value=fake_event):
             code = app.main(["--host", "bar.test", "--level", "50", "--chaos", "off",
-                             "--events", "off", "--night", "off", "--calm-button", "off"])
+                             "--events", "off", "--night", "off", "--calm-button", "off",
+                             "--reset-button", "off"])
         self.assertEqual(code, 0)
         elements = fake_bar.draw.call_args.args[0]
         front_ids = [e["id"] for e in elements if e.get("display", "front") == "front"]
@@ -711,7 +774,7 @@ class Startup(unittest.TestCase):
              mock.patch("app.threading.Event", return_value=fake_event):
             code = app.main(["--host", "bar.test", "--mode", "linear",
                              "--level", "0", "--events", "off", "--night", "off",
-                             "--calm-button", "off"])
+                             "--calm-button", "off", "--reset-button", "off"])
         self.assertEqual(code, 0)
         self.assertEqual(fake_bar.clear.call_count, 2)  # at startup and on quit
         elements = fake_bar.draw.call_args.args[0]
@@ -748,6 +811,31 @@ class GeneratedArt(unittest.TestCase):
                 frames = gen.render(name, [0])
                 self.assertEqual(len(frames[0]), 72 * 16 * 4)
 
+    def test_ground_is_an_organic_hill_not_a_sawtooth(self):
+        tops = [gen.hill_top(x) for x in range(gen.W)]
+        self.assertGreater(max(tops) - min(tops), 1)
+        self.assertNotEqual(tops[:7], tops[7:14])  # no regular 7-px repeat
+
+    def test_scene_ground_keeps_the_digit_band_clear(self):
+        for name in ("doom_scene_noel.anim", "doom_night_scene_noel.anim",
+                     "doom_scene_anomalie.anim", "doom_night_scene_anomalie.anim"):
+            with self.subTest(asset=name):
+                frame = gen.render(name, [0])[0]
+                for y in range(0, 14):
+                    for x in range(19, 54):
+                        self.assertEqual(frame[(y * gen.W + x) * 4 + 3], 0,
+                                         f"{name} pixel ({x},{y}) not transparent")
+
+    def test_fog_overlay_is_grey_and_limited_to_fog_banks(self):
+        for f in (0, 100, 200, 299):
+            frame = gen.render("doom_fog.anim", [f])[0]
+            for i in range(0, len(frame), 4):
+                r, g, b, a = frame[i:i + 4]
+                if a:
+                    # grey fog: channels close together, no saturated glitch colour
+                    self.assertLessEqual(max(r, g, b) - min(r, g, b), 30)
+                    self.assertLessEqual(a, 70)
+
     def test_calm_night_snowman_wears_a_santa_hat_not_a_robot_helmet(self):
         frame = gen.render("doom_night_scene_noel.anim", [0])[0]
         # Hat row y=6, x=61..65: crimson Santa hat (R high, B low), not steel grey.
@@ -767,7 +855,8 @@ class GeneratedArt(unittest.TestCase):
                      "doom_night_scene_noel.anim", "doom_night_scene_anomalie.anim"):
             with self.subTest(asset=name):
                 frame = gen.render(name, [0])[0]
-                for y in range(6, 14):
+                # y 6..11 must stay clear (the snow hill may own y>=12 there)
+                for y in range(6, 12):
                     for x in (69, 70):
                         alpha = frame[(y * gen.W + x) * 4 + 3]
                         self.assertEqual(alpha, 0, f"{name} pixel ({x},{y}) not transparent")
