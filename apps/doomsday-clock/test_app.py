@@ -62,6 +62,13 @@ class ParseOptions(unittest.TestCase):
                 with self.assertRaises(argparse.ArgumentTypeError):
                     app.parse_hhmm(bad)
 
+    def test_reset_button_defaults_to_timed_rewind(self):
+        args = app.build_parser().parse_args([])
+        self.assertEqual(args.reset_button, "start")
+        self.assertEqual(args.reset_seconds, 300.0)
+        args = app.build_parser().parse_args(["--reset-seconds", "60"])
+        self.assertEqual(args.reset_seconds, 60.0)
+
 
 class NightWindow(unittest.TestCase):
     def test_wrap_around_window(self):
@@ -678,7 +685,7 @@ class ButtonOverride(unittest.TestCase):
         self.assertIn("HUMAN OVERRIDE", back_texts)
         self.assertIn("OK: CLOCK RESTORED", back_texts)
 
-    def test_reset_button_pins_doomsday_level_to_zero(self):
+    def test_reset_button_rewinds_doomsday_level_to_zero(self):
         fake_bar = mock.Mock()
         fake_bar.draw.return_value = "ok"
         reset_listener = mock.Mock()
@@ -693,7 +700,8 @@ class ButtonOverride(unittest.TestCase):
                              "--events", "off", "--night", "off",
                              "--calm-button", "off", "--reset-button", "start"])
         self.assertEqual(code, 0)
-        # The frame drawn right after the reset press is a clean level-0 NOEL frame.
+        # The frame drawn right after the reset press is a clean level-0 NOEL frame
+        # (timed rewind: it stays at 0 for --reset-seconds, then haunted resumes).
         elements, kwargs = fake_bar.draw.call_args.args[0], fake_bar.draw.call_args.kwargs
         front_ids = [e["id"] for e in elements if e.get("display", "front") == "front"]
         self.assertEqual(front_ids, ["sky", "scene", "corner", "time"])
@@ -827,16 +835,49 @@ class GeneratedArt(unittest.TestCase):
                         self.assertEqual(frame[(y * gen.W + x) * 4 + 3], 0,
                                          f"{name} pixel ({x},{y}) not transparent")
 
-    def test_snowman_feet_sink_into_the_snow_hill(self):
-        # The ground is drawn over the snowman: at the snowman's column the
-        # lowest rows are snow, while the hat stays visible above the hill.
+    def test_snowfall_sways_instead_of_teleporting(self):
+        # Regression: sky flakes used to wrap horizontally (move(x0, drift, W)),
+        # so a flake teleported from one screen edge to the other. Now x only
+        # sways ±2 px around x0 and y advances at most 1 px per frame, so every
+        # snow pixel of frame f+1 (below the top wrap rows) must have a snow
+        # pixel of frame f within |dx|<=2 and dy in (0, 1).
+        ice = gen.C["ice"][:3]
+        # sky_anomalie paints full-width glitch bands on a few one-off frames;
+        # skip pairs touching them (they legitimately overwrite snow pixels).
+        band_frames = {37, 38, 112, 113, 114, 198, 199, 200, 261}
+
+        def snow_pixels(frame):
+            return {(x, y) for y in range(gen.H) for x in range(gen.W)
+                    if tuple(frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3]) == ice}
+
+        for name, dy in (("doom_sky_noel.anim", (-1, 0)),      # falling snow
+                         ("doom_sky_anomalie.anim", (0, 1))):   # rising snow
+            for f in range(0, gen.FRAMES - 1, 37):
+                if f in band_frames or f + 1 in band_frames:
+                    continue
+                with self.subTest(asset=name, frame=f):
+                    prev = snow_pixels(gen.render(name, [f])[0])
+                    cur = snow_pixels(gen.render(name, [f + 1])[0])
+                    for x, y in cur:
+                        if y < 2 or y > gen.H - 3:
+                            continue  # may have wrapped top <-> bottom
+                        near = any(abs(px - x) <= 2 and py - y in dy
+                                   for px, py in prev)
+                        self.assertTrue(near, f"{name} frame {f+1}: flake at ({x},{y}) "
+                                              f"has no predecessor in frame {f}")
+
+    def test_snowman_stands_on_the_snow_hill(self):
+        # The snowman is drawn one row up (y=5..14) and the hill dips to y=15
+        # under it (x 58..68), so its feet rest ON the snow crest instead of
+        # sinking into it: y=14 is the snowman's own bottom row (bright snow,
+        # not the shadow line), y=15 is the crest, and the hat at y=5 is clear.
         frame = gen.render("doom_scene_noel.anim", [0])[0]
-        hat = frame[(6 * gen.W + 63) * 4:(6 * gen.W + 63) * 4 + 4]
-        self.assertEqual(hat[3], 255)  # coal hat still visible
-        for y, expected in ((14, (168, 204, 242, 255)), (15, (235, 245, 255, 255))):
+        hat = frame[(5 * gen.W + 63) * 4:(5 * gen.W + 63) * 4 + 4]
+        self.assertEqual(tuple(hat), (34, 38, 48, 255))  # coal hat visible at y=5
+        for y, expected in ((14, (235, 245, 255, 255)), (15, (235, 245, 255, 255))):
             px = frame[(y * gen.W + 63) * 4:(y * gen.W + 63) * 4 + 4]
             self.assertEqual(tuple(px), expected,
-                             f"snowman column x=63 y={y} not snow-covered")
+                             f"snowman column x=63 y={y} unexpected pixel")
 
     def test_fog_overlay_is_grey_and_limited_to_fog_banks(self):
         for f in (0, 100, 200, 299):

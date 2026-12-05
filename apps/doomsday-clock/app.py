@@ -17,9 +17,9 @@ countdown corner, and cozy one-shot events (peaceful sleigh, shooting star,
 twinkling gift) instead of the hijacked ones; subtle glitch minutes get a
 visible grey fog drifting over the digits. Pressing the OK button forces
 120 s of clean NOEL (--calm-seconds), which also wipes any glitch overlay
-left on screen; pressing Start/Pause toggles a full reset that pins the
-doomsday level to 0 until pressed again. --mode linear restores the
-continuous phase-by-phase progression.
+left on screen; pressing Start/Pause rewinds the doomsday level to 0 for
+--reset-seconds (default 300 s), then the haunted progression resumes on its
+own. --mode linear restores the continuous phase-by-phase progression.
 
     python app.py                                   # bar over USB (10.0.4.20)
     python app.py --host 127.0.0.1:8321             # through busybar-manager
@@ -1042,8 +1042,10 @@ def build_parser():
     parser.add_argument("--calm-seconds", type=float, default=120.0, metavar="S",
                         help="seconds to stay in calm human override after button press (default: %(default)s)")
     parser.add_argument("--reset-button", choices=("ok", "start", "back", "off"), default="start",
-                        help="hardware button that toggles a full reset: the doomsday level is "
-                             "pinned to 0 (calm NOEL) until pressed again (default: %(default)s)")
+                        help="hardware button that rewinds the doomsday level to 0 (calm NOEL) "
+                             "for --reset-seconds, then the haunted mode resumes (default: %(default)s)")
+    parser.add_argument("--reset-seconds", type=float, default=300.0, metavar="S",
+                        help="seconds the reset-button rewind to level 0 lasts (default: %(default)s)")
     return parser
 
 
@@ -1054,7 +1056,7 @@ def startup_message(bar, args, start, doomsday, level):
             f"back={args.back_screen} start={start:%Y-%m-%d} "
             f"doomsday={doomsday:%Y-%m-%d} chaos={args.chaos} "
             f"events={args.events} calm={args.calm_button}/{args.calm_seconds:.0f}s "
-            f"reset={args.reset_button} "
+            f"reset={args.reset_button}/{args.reset_seconds:.0f}s "
             f"time={'12h' if args.hour12 else '24h'}")
 
 
@@ -1070,7 +1072,7 @@ def _post_frame(bar, shown_ids, elements, led_color):
 
 def make_listeners(args, base, wake_event):
     """One listener per configured hardware button: 'calm' (timed override) and
-    'reset' (toggle pinning the doomsday level to 0). Same button twice = once."""
+    'reset' (timed rewind of the doomsday level to 0). Same button twice = once."""
     buttons = {}
     if args.calm_button != "off":
         buttons["calm"] = ButtonListener(base, button=args.calm_button, wake_event=wake_event)
@@ -1096,7 +1098,7 @@ def main(argv=None):
     wake_event = threading.Event()
     buttons = make_listeners(args, bar.base, wake_event)
     calm_until = 0.0
-    reset_active = False
+    reset_until = 0.0
     print(startup_message(bar, args, start, args.doomsday, level), flush=True)
     shown_ids = set()
     try:
@@ -1106,7 +1108,7 @@ def main(argv=None):
         minute_at = time.monotonic()  # draw at once: the bar is blank at startup
         while True:
             now = time.monotonic()
-            calm_active = reset_active or now < calm_until
+            calm_active = now < reset_until or now < calm_until
             due = None if calm_active else events.next_due()
             wake = minute_at if due is None else min(minute_at, due)
             if wake > now:
@@ -1115,12 +1117,12 @@ def main(argv=None):
             now = time.monotonic()
 
             if buttons.get("reset") is not None and buttons["reset"].pressed() > 0:
-                reset_active = not reset_active
-                print(f"reset button: doomsday level "
-                      f"{'pinned to 0' if reset_active else 'released'}", flush=True)
+                reset_until = now + args.reset_seconds
+                print(f"reset button: doomsday level rewound to 0 "
+                      f"for {args.reset_seconds:.0f}s", flush=True)
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=(), calm_override=reset_active, reset=reset_active)
+                    events=(), calm_override=True, reset=True)
                 _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if now >= minute_at - 0.001:
                     minute_at = time.monotonic() + seconds_to_next_minute()
@@ -1130,13 +1132,13 @@ def main(argv=None):
                 calm_until = now + args.calm_seconds
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=(), calm_override=True, reset=reset_active)
+                    events=(), calm_override=True, reset=now < reset_until)
                 _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if now >= minute_at - 0.001:
                     minute_at = time.monotonic() + seconds_to_next_minute()
                 continue
 
-            calm_active = reset_active or now < calm_until
+            calm_active = now < reset_until or now < calm_until
             if now >= minute_at - 0.001:
                 moment = datetime.now()
                 trig_eid = (trigger_event_for(moment, level)
@@ -1144,7 +1146,8 @@ def main(argv=None):
                 trig_events = (EVENTS[trig_eid],) if trig_eid else ()
                 elements, level, led_color = frame_elements(
                     layers, moment, args, start, args.doomsday,
-                    events=trig_events, calm_override=calm_active, reset=reset_active)
+                    events=trig_events, calm_override=calm_active,
+                    reset=now < reset_until)
                 ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if ok and trig_events:
                     events.defer(trig_events[0][1], time.monotonic())

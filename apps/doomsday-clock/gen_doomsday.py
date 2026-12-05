@@ -327,7 +327,7 @@ ROBOT = [
     "..ddddddd..",
     "...d...d...",
 ]
-# 9x10 T-800 Snowman at x=57..65, y=6..15 (keeps y=0..5 clear for corner badge)
+# 9x10 T-800 Snowman at x=59..67, y=5..14 (keeps y=0..4 clear for corner badge)
 SNOWMAN_NOEL = [
     "..hhhhh..",
     ".hhhhhhh.",
@@ -425,17 +425,19 @@ def sky_noel(fr, f, night=False):
                         put(fr, x, y, C["star"], 255)
                 else:
                     put(fr, x, y, C["star"], int(60 + 110 * (0.5 + 0.5 * math.sin(2 * math.pi * f / 300 + x))))
-    # Natural snowfall: varied size, speed, brightness and a gentle sideways
-    # sway per flake, instead of one uniform speed for all of them.
+    # Natural snowfall: varied size, speed, brightness, and a gentle sinusoidal
+    # sway per flake. The sway oscillates instead of wrapping, so a flake never
+    # teleports from one side of the screen to the other.
     rng = random.Random(11)
     for _ in range(64):
         x0, y0 = rng.randrange(W), rng.randrange(H)
         speed = rng.choice((4, 6, 8, 10, 13))            # px per 15 s loop
-        drift = rng.choice((-2, -1, 0, 1, 2))             # sway px per loop
+        sway = rng.choice((0, 1, 2))                      # sway amplitude in px
+        phase = rng.uniform(0, math.tau)
         alpha = rng.choice((180, 220, 255)) if night else rng.choice((100, 140, 180, 220))
         big = rng.random() < 0.3
         y = move(y0, speed, H)
-        x = move(x0, drift, W)
+        x = max(0, min(W - 1, x0 + int(round(sway * math.sin(2 * math.pi * f / FRAMES + phase)))))
         put(fr, x, y, C["ice"], alpha)
         if big:
             put(fr, x, (y + 1) % H, C["ice"], max(0, alpha - 60))
@@ -455,8 +457,10 @@ def sky_anomalie(fr, f, night=False):
     rng = random.Random(23)
     for _ in range(44):
         x0, y0, speed = rng.randrange(W), rng.randrange(H), rng.choice((1, 2, 4))
+        sway = rng.choice((0, 1, 2))
         y = move(y0, -speed * 16, H)
-        put(fr, move(x0, W, W), y, C["ice"], 255 if night else 130)
+        x = max(0, min(W - 1, x0 + int(round(sway * math.sin(2 * math.pi * f / FRAMES + x0)))))
+        put(fr, x, y, C["ice"], 255 if night else 130)
     for band in (37, 38, 112, 113, 114, 198, 199, 200, 261):
         if f == band:
             y = (band // 7) % H
@@ -528,36 +532,39 @@ SKIES = {
 }
 
 
-# ---- right-zone helper: T-800 snowman (x=59..67, y=6..15) -------------------
+# ---- right-zone helper: T-800 snowman (x=59..67, y=5..14) -------------------
+# SY=5 lifts the sprite one row so its feet (y=14) rest ON the snow hill whose
+# crest under the snowman is y=15 (see ground()), instead of sinking into it.
+SY = 5
 def draw_snowman(fr, phase, f, night=False):
-    """Snowman at x=59..67, y=6..15 mutating across all 5 phases."""
+    """Snowman at x=59..67, y=5..14 mutating across all 5 phases."""
     if phase == 0:
         # Calm Christmas keeps a real snowman at night: crimson Santa hat.
         pal = NIGHT_SNOWMAN_NOEL_PAL if night else SNOWMAN_PAL
     else:
         pal = NIGHT_SNOWMAN_PAL if night else SNOWMAN_PAL
     if phase == 0:
-        sprite(fr, SNOWMAN_NOEL, 59, 6, pal)
+        sprite(fr, SNOWMAN_NOEL, 59, SY, pal)
     elif phase == 1:
-        sprite(fr, SNOWMAN_NOEL, 59, 6, pal)
+        sprite(fr, SNOWMAN_NOEL, 59, SY, pal)
         if (f // 10) % 3 != 0:
-            put(fr, 64, 9, C["crimson"], 255)
+            put(fr, 64, SY + 3, C["crimson"], 255)
     elif phase == 2:
-        sprite(fr, SNOWMAN_INVASION, 59, 6, pal)
+        sprite(fr, SNOWMAN_INVASION, 59, SY, pal)
         if f % 60 < 8:
-            rect(fr, 64, 9, 70, 9, C["crimson"], 255)
+            rect(fr, 64, SY + 3, 70, SY + 3, C["crimson"], 255)
     elif phase == 3:
-        sprite(fr, SNOWMAN_CRYPT, 59, 6, pal)
+        sprite(fr, SNOWMAN_CRYPT, 59, SY, pal)
         eye = C["magenta"] if (f // 15) % 2 else C["crimson"]
-        put(fr, 63, 9, eye, 255)
+        put(fr, 63, SY + 3, eye, 255)
     else:
         chrome_pal = dict(pal, b=C["metal"], r=C["metal"])
-        sprite(fr, SNOWMAN_CRYPT, 59, 6, chrome_pal)
-        put(fr, 62, 9, C["cyan"], 255)
-        put(fr, 64, 9, C["crimson"] if (f // 15) % 2 == 0 else C["red"], 255)
-        put(fr, 63, 12, C["gold"] if (f // 20) % 2 == 0 else C["cyan"], 255)
+        sprite(fr, SNOWMAN_CRYPT, 59, SY, chrome_pal)
+        put(fr, 62, SY + 3, C["cyan"], 255)
+        put(fr, 64, SY + 3, C["crimson"] if (f // 15) % 2 == 0 else C["red"], 255)
+        put(fr, 63, SY + 6, C["gold"] if (f // 20) % 2 == 0 else C["cyan"], 255)
         for idx, dx in enumerate((0, 2, 6, 8)):
-            y = 6 + move(idx * 2, -10, 10)
+            y = SY + move(idx * 2, -10, 10)
             put(fr, 59 + dx, y, C["gold"] if idx % 2 == 0 else C["cyan"], 255)
 
 
@@ -574,19 +581,23 @@ def hill_top(x, base=13):
 
 def ground(fr, night=False):
     """Static opaque snow hill: bright crest, ice-blue shadow line, snow base.
-    The digit band (x 19..53) is clamped down so the clock stays readable."""
+    The digit band (x 19..53) is clamped down so the clock stays readable, and
+    the hill dips to the bottom row under the snowman (x 58..68) so it stands
+    on the snow instead of sinking into it."""
     for x in range(W):
         top = hill_top(x)
         if 19 <= x <= 53:
             top = max(top, 13)
+        if 58 <= x <= 68:
+            top = max(top, 15)
         for y in range(max(0, top), H):
             col = C["snow_shadow"] if y - top == 1 else C["snow"]
             put(fr, x, y, col, 255)
 
 
 def scene_noel(fr, f, night=False):
-    # The snowman is drawn BEFORE the hill so its feet sink into the snow
-    # (same layering as noel-clock, where the ground layer sits above the scene).
+    # The snowman is drawn BEFORE the hill, but the hill dips to y=15 under it
+    # (x 58..68), so its feet at y=14 rest ON the snow instead of sinking in.
     draw_snowman(fr, 0, f, night=night)
     ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
@@ -609,7 +620,7 @@ def scene_noel(fr, f, night=False):
 
 
 def scene_anomalie(fr, f, night=False):
-    draw_snowman(fr, 1, f, night=night)   # under the hill: feet sink into the snow
+    draw_snowman(fr, 1, f, night=night)   # hill dips to y=15 here: feet rest on the snow
     ground(fr, night=night)
     sprite(fr, TREE, 4, 2, TREE_PAL)
     for row in range(5, 10):
