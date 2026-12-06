@@ -17,7 +17,7 @@ Two overlays play on top of the digits (low/high corruption). One-shot events ar
 drawn last by the app: a calm set for the NOEL phase (peaceful sleigh, shooting
 star, twinkling gift, one Santa-hat whale) and the hijacked ones (drone sleigh,
 booby-trapped present, robot, crack, static, HAL, elf-bots, EMP, panic banner,
-reindeer, pod of container-whales) from phase 1 up.
+reindeer, pod of container-whales, Tron Recognizer and light cycle) from phase 1 up.
 
 All loops are 300 frames at 20 fps = 15 s, chosen to divide 60 s: a minute
 redraw restarts them exactly on the minute. Every moving term is periodic over
@@ -436,6 +436,23 @@ WHALE_COZY = [
 WHALE_PAL = {"b": C["docker"], "e": C["coal"], "c": C["crimson"], "d": C["gold"],
              "a": C["fir2"], "t": C["docker_d"], "s": C["docker_d"],
              "h": C["crimson"], "w": C["white"], ".": None}
+# Tron universe: the Recognizer surveillance ship (orange hull, amber glow) and
+# a light cycle (white rider, cyan frame, amber wheels).
+RECOGNIZER = [
+    ".......r.......",
+    ".......rrr.....",
+    "..rrrrrrrrrrr..",
+    ".rrrr..r..rrrr.",
+    "roo...rrr...oor",
+    "..o.......o....",
+]
+RECOGNIZER_PAL = {"r": C["ember"], "o": C["amber"], ".": None}
+CYCLE = [
+    ".w.",
+    "wcw",
+    "o.o",
+]
+CYCLE_PAL = {"w": C["white"], "c": C["cyan"], "o": C["amber"], ".": None}
 ELF_PAL = {"g": C["fir2"], "m": C["metal"], "r": C["crimson"], "d": C["steel"], ".": None}
 REINDEER_PAL = {"g": C["gold"], "t": C["trunk"], "r": C["crimson"], ".": None}
 
@@ -1082,6 +1099,43 @@ def event_whale_cozy(frames):
         frames.append(fr)
 
 
+def event_recognizer(frames):
+    """Tron's Recognizer sweeps across the top right-to-left with a searchlight
+    beam under its hull, pulsing amber."""
+    for f in range(60):
+        fr = blank()
+        x = 75 - int((f / 59.0) * 95)
+        y = 1 + int(round(math.sin(2 * math.pi * f / 30.0)))
+        sprite(fr, RECOGNIZER, x, y, RECOGNIZER_PAL)
+        cx = x + 7
+        if 0 <= cx < W:
+            for dy in range(1, 6):
+                a = int((130 - dy * 22) * (0.75 + 0.25 * math.sin(2 * math.pi * f / 10.0)))
+                if a > 0:
+                    put(fr, cx, y + 5 + dy, C["amber"], a)
+            put(fr, cx - 1, y + 10, C["amber"], 40)
+            put(fr, cx + 1, y + 10, C["amber"], 40)
+        frames.append(fr)
+
+
+def event_cycle(frames):
+    """A light cycle races left-to-right along the lower sky, leaving a neon
+    cyan wall behind it that fades with distance."""
+    for f in range(60):
+        fr = blank()
+        x = -4 + int((f / 59.0) * 84)
+        y = 10
+        sprite(fr, CYCLE, x, y, CYCLE_PAL)
+        for age in range(30):
+            wx = x - 3 - age
+            if not (0 <= wx < W):
+                continue
+            a = 230 - age * 20
+            if a > 0:
+                line(fr, wx, y - 4, wx, y + 2, C["cyan"], a)
+        frames.append(fr)
+
+
 # ---- build / verify ----------------------------------------------------------
 def frames_for(kind, frames=None, night=False):
     """Render `frames` (default: all FRAMES) of one loop."""
@@ -1120,6 +1174,8 @@ ASSETS["doom_present.anim"] = ("event", event_present)
 ASSETS["doom_rudolph.anim"] = ("event", event_rudolph)
 ASSETS["doom_whales.anim"] = ("event", event_whales)
 ASSETS["doom_whale_cozy.anim"] = ("event", event_whale_cozy)
+ASSETS["doom_recognizer.anim"] = ("event", event_recognizer)
+ASSETS["doom_cycle.anim"] = ("event", event_cycle)
 
 
 def render(name, frames=None):

@@ -19,7 +19,11 @@ visible grey fog drifting over the digits. Pressing the OK button forces
 120 s of clean NOEL (--calm-seconds), which also wipes any glitch overlay
 left on screen; pressing Start/Pause rewinds the doomsday level to 0 for
 --reset-seconds (default 300 s), then the haunted progression resumes on its
-own. --mode linear restores the continuous phase-by-phase progression.
+own. If HA_URL / HA_TOKEN are set, the app also watches the BC-250 AI compute
+server (--bc250-switch plus --bc250-watts) and adds --bc250-boost level points
+while it is on and actually drawing power, so the glitches escalate faster
+while the machine crunches. --mode linear restores the continuous
+phase-by-phase progression.
 
     python app.py                                   # bar over USB (10.0.4.20)
     python app.py --host 127.0.0.1:8321             # through busybar-manager
@@ -112,14 +116,19 @@ EVENTS = {
     "rudolph": ("doom_rudolph.anim", 2.75),
     "whales": ("doom_whales.anim", 3.0),
     "whale_cozy": ("doom_whale_cozy.anim", 3.0),
+    "recognizer": ("doom_recognizer.anim", 3.0),
+    "cycle": ("doom_cycle.anim", 3.0),
 }
 
 PHASE_EVENTS = (
     ("sleigh_cozy", "star", "gift", "whale_cozy"),
-    ("sleigh", "present", "elves", "static", "hal", "whales"),
-    ("sleigh", "present", "rudolph", "elves", "robot", "emp", "static", "hal", "whales"),
-    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales"),
-    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales"),
+    ("sleigh", "present", "elves", "static", "hal", "whales", "recognizer"),
+    ("sleigh", "present", "rudolph", "elves", "robot", "emp", "static", "hal", "whales",
+     "recognizer", "cycle"),
+    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales",
+     "recognizer", "cycle"),
+    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales",
+     "recognizer", "cycle"),
 )
 
 BUTTONS = {"ok": 0, "back": 1, "start": 2}
@@ -203,6 +212,69 @@ def events_pool_for(progress):
 def minute_seed(moment):
     """Stable for the whole minute, so a redraw never rerolls the digits."""
     return int(moment.timestamp()) // 60
+
+
+def ha_get(url, token, entity, timeout=5.0):
+    """-> Home Assistant state dict for GET {url}/api/states/<entity>, else None.
+
+    Same contract as prochain-ter/ha.py: one shot, no retry; any error (network,
+    401, 404, bad JSON) just means "unknown".
+    """
+    if not url or not token or not entity:
+        return None
+    req = urllib.request.Request(
+        f"{url}/api/states/{entity}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return data if isinstance(data, dict) and "state" in data else None
+    except Exception:
+        return None
+
+
+class Bc250Probe:
+    """Watches the BC-250 AI compute server in Home Assistant.
+
+    While the plug switch is on AND the estimated power draw is above
+    watts_min (i.e. the machine is actually crunching, not just powered),
+    boost() returns `points` extra doomsday level. Polls at most every poll_s
+    seconds; a failed read falls back to the switch state alone.
+    """
+
+    def __init__(self, url, token, switch, watts=None, watts_min=30.0, poll_s=30.0):
+        self.url = (url or "").strip().rstrip("/")
+        self.token = token or ""
+        self.switch = switch or ""
+        self.watts = watts or ""
+        self.watts_min = watts_min
+        self.poll_s = max(5.0, poll_s)
+        self._next_poll = 0.0
+        self._on = False
+
+    @property
+    def enabled(self):
+        return bool(self.url and self.token and self.switch)
+
+    def _poll(self):
+        sw = ha_get(self.url, self.token, self.switch)
+        on = bool(sw) and sw.get("state") == "on"
+        if on and self.watts:
+            w = ha_get(self.url, self.token, self.watts)
+            if w is not None:
+                try:
+                    on = float(w["state"]) >= self.watts_min
+                except (TypeError, ValueError):
+                    pass  # unreadable watts: keep the switch verdict
+        self._on = on
+
+    def boost(self, now, points):
+        if not self.enabled or points <= 0:
+            return 0.0
+        if now >= self._next_poll:
+            self._next_poll = now + self.poll_s
+            self._poll()
+        return points if self._on else 0.0
 
 
 def level_at(moment, start, doomsday, override=None, wobble=True):
@@ -945,10 +1017,12 @@ class Events:
 
 
 def frame_elements(layers, moment, args, start, doomsday, events=(),
-                   calm_override=False, reset=False):
+                   calm_override=False, reset=False, boost=0.0):
     """Everything the minute tick and the event fire need, computed once."""
     progress = level_at(moment, start, doomsday,
                         override=args.level, wobble=args.wobble)
+    if boost and not (calm_override or reset):
+        progress = clamp(progress + boost)
     if reset:
         progress = 0.0
     if calm_override or reset:
@@ -1048,6 +1122,25 @@ def build_parser():
                              "for --reset-seconds, then the haunted mode resumes (default: %(default)s)")
     parser.add_argument("--reset-seconds", type=float, default=300.0, metavar="S",
                         help="seconds the reset-button rewind to level 0 lasts (default: %(default)s)")
+    parser.add_argument("--ha-url", default=None,
+                        help="Home Assistant URL (default: $HA_URL); with --ha-token it enables "
+                             "the BC-250 boost")
+    parser.add_argument("--ha-token", default=None,
+                        help="Home Assistant long-lived token (default: $HA_TOKEN)")
+    parser.add_argument("--bc250-switch", default="switch.bureau_alex_interrupteur_bc_250",
+                        metavar="ENTITY", help="HA switch entity of the BC-250 plug "
+                                               "(default: %(default)s)")
+    parser.add_argument("--bc250-watts", default="sensor.bc_250_puissance_estimee",
+                        metavar="ENTITY", help="HA power sensor of the BC-250; the boost applies "
+                                               "only while it draws at least --bc250-watts-min "
+                                               "(default: %(default)s)")
+    parser.add_argument("--bc250-watts-min", type=float, default=30.0, metavar="W",
+                        help="minimum BC-250 power draw in watts for the boost (default: %(default)s)")
+    parser.add_argument("--bc250-boost", type=float, default=25.0, metavar="PTS",
+                        help="extra doomsday level points while the BC-250 is on and crunching "
+                             "(0 disables; default: %(default)s)")
+    parser.add_argument("--bc250-poll", type=float, default=30.0, metavar="S",
+                        help="seconds between BC-250 state polls (default: %(default)s)")
     return parser
 
 
@@ -1059,6 +1152,7 @@ def startup_message(bar, args, start, doomsday, level):
             f"doomsday={doomsday:%Y-%m-%d} chaos={args.chaos} "
             f"events={args.events} calm={args.calm_button}/{args.calm_seconds:.0f}s "
             f"reset={args.reset_button}/{args.reset_seconds:.0f}s "
+            f"bc250={args.bc250_boost:.0f}pts/{args.bc250_switch} "
             f"time={'12h' if args.hour12 else '24h'}")
 
 
@@ -1101,6 +1195,13 @@ def main(argv=None):
     buttons = make_listeners(args, bar.base, wake_event)
     calm_until = 0.0
     reset_until = 0.0
+    probe = Bc250Probe(args.ha_url or os.environ.get("HA_URL"),
+                       args.ha_token or os.environ.get("HA_TOKEN"),
+                       args.bc250_switch, args.bc250_watts,
+                       args.bc250_watts_min, args.bc250_poll)
+    if probe.enabled:
+        print(f"bc250 boost: watching {args.bc250_switch} + {args.bc250_watts} "
+              f"(>= {args.bc250_watts_min:.0f} W) -> +{args.bc250_boost:.0f} pts", flush=True)
     print(startup_message(bar, args, start, args.doomsday, level), flush=True)
     shown_ids = set()
     try:
@@ -1117,6 +1218,7 @@ def main(argv=None):
                 wake_event.wait(wake - now)
             wake_event.clear()
             now = time.monotonic()
+            boost = probe.boost(now, args.bc250_boost)
 
             if buttons.get("reset") is not None and buttons["reset"].pressed() > 0:
                 reset_until = now + args.reset_seconds
@@ -1124,7 +1226,7 @@ def main(argv=None):
                       f"for {args.reset_seconds:.0f}s", flush=True)
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=(), calm_override=True, reset=True)
+                    events=(), calm_override=True, reset=True, boost=boost)
                 _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if now >= minute_at - 0.001:
                     minute_at = time.monotonic() + seconds_to_next_minute()
@@ -1134,7 +1236,7 @@ def main(argv=None):
                 calm_until = now + args.calm_seconds
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=(), calm_override=True, reset=now < reset_until)
+                    events=(), calm_override=True, reset=now < reset_until, boost=boost)
                 _ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if now >= minute_at - 0.001:
                     minute_at = time.monotonic() + seconds_to_next_minute()
@@ -1149,7 +1251,7 @@ def main(argv=None):
                 elements, level, led_color = frame_elements(
                     layers, moment, args, start, args.doomsday,
                     events=trig_events, calm_override=calm_active,
-                    reset=now < reset_until)
+                    reset=now < reset_until, boost=boost)
                 ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if ok and trig_events:
                     events.defer(trig_events[0][1], time.monotonic())
@@ -1159,7 +1261,7 @@ def main(argv=None):
                 _eid, name, duration = events.pick(level, now)
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
-                    events=((name, duration),))
+                    events=((name, duration),), boost=boost)
                 ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
                 if not ok:
                     events.reschedule(30.0, time.monotonic())

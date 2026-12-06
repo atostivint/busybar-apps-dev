@@ -69,6 +69,16 @@ class ParseOptions(unittest.TestCase):
         args = app.build_parser().parse_args(["--reset-seconds", "60"])
         self.assertEqual(args.reset_seconds, 60.0)
 
+    def test_bc250_defaults(self):
+        args = app.build_parser().parse_args([])
+        self.assertEqual(args.bc250_switch, "switch.bureau_alex_interrupteur_bc_250")
+        self.assertEqual(args.bc250_watts, "sensor.bc_250_puissance_estimee")
+        self.assertEqual(args.bc250_watts_min, 30.0)
+        self.assertEqual(args.bc250_boost, 25.0)
+        self.assertEqual(args.bc250_poll, 30.0)
+        self.assertIsNone(args.ha_url)   # comes from $HA_URL at runtime, not --help
+        self.assertIsNone(args.ha_token)
+
 
 class NightWindow(unittest.TestCase):
     def test_wrap_around_window(self):
@@ -574,6 +584,103 @@ class Events(unittest.TestCase):
         self.assertIsNone(app.trigger_event_for(instant(hour=14, minute=0), 10))
         self.assertIsNotNone(app.trigger_event_for(instant(hour=14, minute=0), 50))
         self.assertIsNone(app.trigger_event_for(instant(hour=14, minute=1), 90))
+
+
+class Bc250Probe(unittest.TestCase):
+    def _probe(self, switch_state, watts_state, **kw):
+        states = {"switch.bc": {"state": switch_state},
+                  "sensor.watts": {"state": watts_state}}
+        calls = []
+
+        def fake_ha_get(url, token, entity, timeout=5.0):
+            calls.append(entity)
+            return states.get(entity)
+
+        with mock.patch("app.ha_get", side_effect=fake_ha_get):
+            probe = app.Bc250Probe("http://ha", "tok", "switch.bc", "sensor.watts",
+                                   kw.get("watts_min", 30.0), kw.get("poll_s", 30.0))
+            first = probe.boost(1000.0, 25.0)
+            second = probe.boost(1001.0, 25.0)  # within poll_s: cached, no new HA call
+        return first, second, len(calls), probe
+
+    def test_on_and_crunching_gives_boost(self):
+        first, second, calls, _ = self._probe("on", "58")
+        self.assertEqual(first, 25.0)
+        self.assertEqual(second, 25.0)
+        self.assertEqual(calls, 2)  # switch + watts polled once
+
+    def test_on_but_idle_below_watts_min_gives_nothing(self):
+        first, _, _, _ = self._probe("on", "12")
+        self.assertEqual(first, 0.0)
+
+    def test_off_gives_nothing(self):
+        first, _, _, _ = self._probe("off", "200")
+        self.assertEqual(first, 0.0)
+
+    def test_unreadable_watts_falls_back_to_switch(self):
+        first, _, _, _ = self._probe("on", None)
+        self.assertEqual(first, 25.0)
+
+    def test_disabled_without_url_or_token(self):
+        probe = app.Bc250Probe("", "tok", "switch.bc")
+        self.assertFalse(probe.enabled)
+        self.assertEqual(probe.boost(0.0, 25.0), 0.0)
+
+    def test_ha_get_returns_none_on_http_error(self):
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError(
+                "http://ha/api/states/x", 404, "nope", {}, None)):
+            self.assertIsNone(app.ha_get("http://ha", "tok", "x"))
+        self.assertIsNone(app.ha_get("", "tok", "x"))
+        self.assertIsNone(app.ha_get("http://ha", "", "x"))
+
+
+class FrameBoost(unittest.TestCase):
+    def test_boost_adds_level_but_reset_still_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in app.all_assets():
+                (Path(tmp) / name).write_bytes(b"x" * 100)
+            bar = mock.Mock()
+            args = app.build_parser().parse_args([
+                "--mode", "haunted", "--level", "50", "--chaos", "off",
+                "--events", "off", "--night", "off", "--calm-button", "off",
+            ])
+            start = instant(2026, 11, 15, 0, 0)
+            doomsday = instant(2026, 12, 31, 23, 59)
+            moment = instant(2026, 12, 5, 12, 0)
+            layers = app.Layers(bar, app.stack_for_phase(0), directory=Path(tmp))
+            _e, progress, _l = app.frame_elements(
+                layers, moment, args, start, doomsday, boost=25.0)
+            self.assertEqual(progress, 75.0)
+            _e, progress, _l = app.frame_elements(
+                layers, moment, args, start, doomsday, reset=True, boost=25.0)
+            self.assertEqual(progress, 0.0)
+
+
+class TronEvents(unittest.TestCase):
+    def test_recognizer_and_cycle_in_escalating_pools(self):
+        self.assertNotIn("recognizer", app.PHASE_EVENTS[0])
+        self.assertNotIn("cycle", app.PHASE_EVENTS[0])
+        for phase in (1, 2, 3, 4):
+            self.assertIn("recognizer", app.PHASE_EVENTS[phase])
+        for phase in (2, 3, 4):
+            self.assertIn("cycle", app.PHASE_EVENTS[phase])
+        self.assertEqual(app.EVENTS["recognizer"], ("doom_recognizer.anim", 3.0))
+        self.assertEqual(app.EVENTS["cycle"], ("doom_cycle.anim", 3.0))
+
+    def test_tron_sprites_are_rectangular_and_on_canvas(self):
+        for rows in (gen.RECOGNIZER, gen.CYCLE):
+            w = len(rows[0])
+            self.assertTrue(all(len(r) == w for r in rows))
+            self.assertLessEqual(w, gen.W)
+            self.assertLessEqual(len(rows), gen.H)
+        # the cycle event really leaves a wall: frame 40 has tall cyan-ish columns
+        # (alpha-blended, so classify by hue: blue much stronger than red)
+        frame = gen.render("doom_cycle.anim", [40])[0]
+        cols = [x for x in range(gen.W)
+                if sum(1 for y in range(gen.H)
+                       if (lambda r, g, b: b >= 150 and b - r >= 60)(
+                           *frame[(y * gen.W + x) * 4:(y * gen.W + x) * 4 + 3])) >= 5]
+        self.assertTrue(cols, "no neon wall behind the light cycle")
 
 
 class ButtonOverride(unittest.TestCase):
