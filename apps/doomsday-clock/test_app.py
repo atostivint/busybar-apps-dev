@@ -79,6 +79,14 @@ class ParseOptions(unittest.TestCase):
         self.assertIsNone(args.ha_url)   # comes from $HA_URL at runtime, not --help
         self.assertIsNone(args.ha_token)
 
+    def test_sound_defaults_to_wheel_toggle(self):
+        args = app.build_parser().parse_args([])
+        self.assertEqual(args.sound, "on")
+        self.assertEqual(args.sound_button, "encoder")
+        args = app.build_parser().parse_args(["--sound", "off", "--sound-button", "ok"])
+        self.assertEqual(args.sound, "off")
+        self.assertEqual(args.sound_button, "ok")
+
 
 class NightWindow(unittest.TestCase):
     def test_wrap_around_window(self):
@@ -656,6 +664,35 @@ class FrameBoost(unittest.TestCase):
             self.assertEqual(progress, 0.0)
 
 
+class Sfx(unittest.TestCase):
+    def test_write_all_is_deterministic_and_s16le(self):
+        import sfx
+        with tempfile.TemporaryDirectory() as tmp:
+            first = sfx.write_all(tmp)
+            second = sfx.write_all(tmp)
+            self.assertEqual(set(first), set(sfx.SOUNDS))
+            for name, path in first.items():
+                data = path.read_bytes()
+                self.assertEqual(data, second[name].read_bytes())
+                self.assertEqual(len(data), int(round(sfx.duration(name) * sfx.RATE)) * 2)
+                self.assertEqual(len(data) % 2, 0)  # s16le
+
+    def test_audio_play_never_raises(self):
+        bar = mock.Mock()
+        bar._request.side_effect = OSError("bar offline")
+        self.assertFalse(app.audio_play(bar, "doomsday-chime.snd"))
+        bar._request.side_effect = None
+        self.assertTrue(app.audio_play(bar, "doomsday-chime.snd"))
+        body = bar._request.call_args.kwargs["body"]
+        self.assertEqual(body, {"application_name": "doomsday-clock",
+                                "path": "doomsday-chime.snd"})
+
+    def test_event_sound_map(self):
+        self.assertEqual(app.EVENT_SOUND["whale_cozy"], "chime")
+        self.assertEqual(app.EVENT_SOUND["recognizer"], "zap")
+        self.assertEqual(app.EVENT_SOUND.get("hal", app.EVENT_SOUND_DEFAULT), "glitch")
+
+
 class TronEvents(unittest.TestCase):
     def test_recognizer_and_cycle_in_escalating_pools(self):
         self.assertNotIn("recognizer", app.PHASE_EVENTS[0])
@@ -709,6 +746,28 @@ class ButtonOverride(unittest.TestCase):
         input_ev = cls._pb_field(1, 2, body)
         update = cls._pb_field(11, 2, input_ev)
         return cls._pb_field(2, 2, update)
+
+    @classmethod
+    def _state_encoder(cls, delta):
+        # encoder_event (3) {delta: sint32} -> zigzag on the wire
+        zigzag = (delta << 1) ^ (delta >> 31) if delta >= 0 else ((-delta) << 1) - 1
+        body = cls._pb_field(1, 0, zigzag & 0xFFFFFFFF)
+        input_ev = cls._pb_field(3, 2, body)
+        update = cls._pb_field(11, 2, input_ev)
+        return cls._pb_field(2, 2, update)
+
+    def test_parse_encoder_steps_sums_signed_deltas(self):
+        payload = self._state_encoder(3) + self._state_encoder(-2) + self._state_button(0, 0)
+        self.assertEqual(app.parse_encoder_steps(payload), 1)
+        self.assertEqual(app.parse_encoder_steps(self._state_button(0, 0)), 0)
+        # a wheel click is an OK button press, not an encoder step
+        self.assertEqual(app.parse_button_press(self._state_encoder(1), "ok"), 0)
+
+    def test_listener_accepts_encoder_as_button(self):
+        with mock.patch("app.threading.Thread") as thread:
+            listener = app.ButtonListener("http://bar.test", button="encoder")
+        self.assertEqual(listener.button, "encoder")
+        thread.assert_called_once()
 
     def test_parse_button_press_matches_ok_and_ignores_others_and_releases(self):
         ok_press = self._state_button(0, 0)
@@ -780,7 +839,8 @@ class ButtonOverride(unittest.TestCase):
              mock.patch("app.threading.Event", return_value=fake_event), \
              mock.patch("app.trigger_event_for", return_value="hal"):
             code = app.main(["--host", "bar.test", "--level", "100", "--chaos", "total",
-                             "--events", "on", "--night", "off", "--calm-button", "ok"])
+                             "--events", "on", "--night", "off", "--calm-button", "ok",
+                             "--sound-button", "off"])
         self.assertEqual(code, 0)
         fake_bar.clear_ids.assert_called_once()
         cleared = fake_bar.clear_ids.call_args.args[0]
@@ -808,7 +868,7 @@ class ButtonOverride(unittest.TestCase):
              mock.patch("app.threading.Event", return_value=fake_event):
             code = app.main(["--host", "bar.test", "--level", "100", "--chaos", "total",
                              "--events", "off", "--night", "off",
-                             "--calm-button", "off", "--reset-button", "start"])
+                             "--calm-button", "off", "--reset-button", "start", "--sound-button", "off"])
         self.assertEqual(code, 0)
         # The frame drawn right after the reset press is a clean level-0 NOEL frame
         # (timed rewind: it stays at 0 for --reset-seconds, then haunted resumes).
@@ -872,7 +932,7 @@ class Startup(unittest.TestCase):
              mock.patch("app.threading.Event", return_value=fake_event):
             code = app.main(["--host", "bar.test", "--level", "50", "--chaos", "off",
                              "--events", "off", "--night", "off", "--calm-button", "off",
-                             "--reset-button", "off"])
+                             "--reset-button", "off", "--sound-button", "off"])
         self.assertEqual(code, 0)
         elements = fake_bar.draw.call_args.args[0]
         front_ids = [e["id"] for e in elements if e.get("display", "front") == "front"]
@@ -892,7 +952,7 @@ class Startup(unittest.TestCase):
              mock.patch("app.threading.Event", return_value=fake_event):
             code = app.main(["--host", "bar.test", "--mode", "linear",
                              "--level", "0", "--events", "off", "--night", "off",
-                             "--calm-button", "off", "--reset-button", "off"])
+                             "--calm-button", "off", "--reset-button", "off", "--sound-button", "off"])
         self.assertEqual(code, 0)
         self.assertEqual(fake_bar.clear.call_count, 2)  # at startup and on quit
         elements = fake_bar.draw.call_args.args[0]

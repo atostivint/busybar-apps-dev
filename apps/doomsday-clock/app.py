@@ -22,8 +22,11 @@ left on screen; pressing Start/Pause rewinds the doomsday level to 0 for
 own. If HA_URL / HA_TOKEN are set, the app also watches the BC-250 AI compute
 server (--bc250-switch plus --bc250-watts) and adds --bc250-boost level points
 while it is on and actually drawing power, so the glitches escalate faster
-while the machine crunches. --mode linear restores the continuous
-phase-by-phase progression.
+while the machine crunches. Animation sounds (generated .snd, played via
+/api/audio/play: chime for cozy events and button feedback, glitch buzz for
+dark minutes, zap for Tron/whales, alarm at trigger times) are toggled by
+turning the wheel (--sound-button encoder; each notch flips sound on/off).
+--mode linear restores the continuous phase-by-phase progression.
 
     python app.py                                   # bar over USB (10.0.4.20)
     python app.py --host 127.0.0.1:8321             # through busybar-manager
@@ -54,8 +57,11 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sfx
+
 APP = "doomsday-clock"
 ASSETS = Path(__file__).resolve().parent / "assets"
+CACHE = Path(__file__).resolve().parent / "cache"
 
 PHASES = ("noel", "anomalie", "invasion", "crypt", "fin")
 THRESHOLDS = (20.0, 40.0, 60.0, 80.0)
@@ -133,6 +139,13 @@ PHASE_EVENTS = (
 
 BUTTONS = {"ok": 0, "back": 1, "start": 2}
 BUTTON_PRESS = 0
+
+# One-shot event id -> sfx name. Cozy = soft chime, Tron/whales = zap, hijacked = glitch.
+EVENT_SOUND = {
+    "sleigh_cozy": "chime", "star": "chime", "gift": "chime", "whale_cozy": "chime",
+    "recognizer": "zap", "cycle": "zap", "whales": "zap",
+}
+EVENT_SOUND_DEFAULT = "glitch"
 
 TRIGGER_TIMES = ((23, 59), (0, 0), (11, 11), (22, 22))
 
@@ -626,12 +639,40 @@ def parse_button_press(state_bytes, target_button):
     return hits
 
 
+def _zigzag(raw):
+    return (raw >> 1) ^ -(raw & 1)
+
+
+def parse_encoder_steps(state_bytes):
+    """Sum of encoder_event (field 3) deltas in a protobuf State payload.
+
+    State.updates (2) -> StateUpdate.input (11) -> InputEvent.encoder_event (3)
+    {delta: sint32}; positive = clockwise. The wheel's click is the OK button.
+    """
+    steps = 0
+    for number, update in _fields(state_bytes):
+        if number != 2 or not isinstance(update, bytes):
+            continue
+        for kind, event in _fields(update):
+            if kind != 11 or not isinstance(event, bytes):
+                continue
+            for which, body in _fields(event):
+                if which == 3 and isinstance(body, bytes):
+                    steps += _zigzag(dict(_fields(body)).get(1, 0))
+    return steps
+
+
 class ButtonListener:
-    """Listen to /api/status/ws for hardware button presses and wake the main loop."""
+    """Listen to /api/status/ws for hardware input and wake the main loop.
+
+    button="ok"/"back"/"start" counts PRESS events; button="encoder" (the wheel)
+    accumulates the signed rotation delta instead.
+    """
 
     def __init__(self, base, button="ok", wake_event=None):
         self.base = base
-        self.button = BUTTONS[button] if isinstance(button, str) else int(button)
+        self.button = button if button == "encoder" else (
+            BUTTONS[button] if isinstance(button, str) else int(button))
         self.wake_event = wake_event or threading.Event()
         self.lock = threading.Lock()
         self.count = 0
@@ -731,11 +772,18 @@ class ButtonListener:
                 elif opcode == 8:
                     raise EOFError
                 elif opcode == 2:
-                    hits = parse_button_press(payload, self.button)
-                    if hits:
-                        with self.lock:
-                            self.count += hits
-                        self.wake_event.set()
+                    if self.button == "encoder":
+                        steps = parse_encoder_steps(payload)
+                        if steps:
+                            with self.lock:
+                                self.count += steps
+                            self.wake_event.set()
+                    else:
+                        hits = parse_button_press(payload, self.button)
+                        if hits:
+                            with self.lock:
+                                self.count += hits
+                            self.wake_event.set()
         finally:
             try:
                 sock.close()
@@ -1141,6 +1189,12 @@ def build_parser():
                              "(0 disables; default: %(default)s)")
     parser.add_argument("--bc250-poll", type=float, default=30.0, metavar="S",
                         help="seconds between BC-250 state polls (default: %(default)s)")
+    parser.add_argument("--sound", choices=("on", "off"), default="on",
+                        help="initial state of the animation sounds (default: %(default)s)")
+    parser.add_argument("--sound-button", choices=("encoder", "ok", "start", "back", "off"),
+                        default="encoder",
+                        help="input that toggles the sounds: 'encoder' = each turn of the wheel "
+                             "flips sound on/off (default: %(default)s)")
     return parser
 
 
@@ -1153,6 +1207,7 @@ def startup_message(bar, args, start, doomsday, level):
             f"events={args.events} calm={args.calm_button}/{args.calm_seconds:.0f}s "
             f"reset={args.reset_button}/{args.reset_seconds:.0f}s "
             f"bc250={args.bc250_boost:.0f}pts/{args.bc250_switch} "
+            f"sound={args.sound}/{args.sound_button} "
             f"time={'12h' if args.hour12 else '24h'}")
 
 
@@ -1166,14 +1221,43 @@ def _post_frame(bar, shown_ids, elements, led_color):
     return False, shown_ids
 
 
+def prepare_sounds(bar, outdir=CACHE):
+    """Write and upload every .snd once -> {sfx name: remote name}. Failures just
+    leave that sound out (the clock stays silent for it)."""
+    remotes = {}
+    for name, local in sfx.write_all(outdir).items():
+        remote = f"doomsday-{name}.snd"
+        try:
+            bar.upload(local, remote)
+            remotes[name] = remote
+        except (BarError, OSError) as exc:
+            print(f"{name} sound upload failed, stays silent: {exc}", file=sys.stderr, flush=True)
+    return remotes
+
+
+def audio_play(bar, remote, timeout=5.0):
+    """Play an uploaded .snd. Audio has no priority: it sounds even while another
+    app holds the screen. Best effort: never raises."""
+    try:
+        bar._request("/api/audio/play", "POST",
+                     body={"application_name": APP, "path": remote}, timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
 def make_listeners(args, base, wake_event):
-    """One listener per configured hardware button: 'calm' (timed override) and
-    'reset' (timed rewind of the doomsday level to 0). Same button twice = once."""
+    """One listener per configured hardware input: 'calm' (timed override),
+    'reset' (timed rewind of the doomsday level to 0) and 'sound' (audio toggle,
+    on the wheel by default). Same button twice = once."""
     buttons = {}
     if args.calm_button != "off":
         buttons["calm"] = ButtonListener(base, button=args.calm_button, wake_event=wake_event)
     if args.reset_button != "off" and args.reset_button != args.calm_button:
         buttons["reset"] = ButtonListener(base, button=args.reset_button, wake_event=wake_event)
+    if args.sound_button != "off" and args.sound_button != args.calm_button \
+            and args.sound_button != args.reset_button:
+        buttons["sound"] = ButtonListener(base, button=args.sound_button, wake_event=wake_event)
     return buttons
 
 
@@ -1202,6 +1286,13 @@ def main(argv=None):
     if probe.enabled:
         print(f"bc250 boost: watching {args.bc250_switch} + {args.bc250_watts} "
               f"(>= {args.bc250_watts_min:.0f} W) -> +{args.bc250_boost:.0f} pts", flush=True)
+    sound_on = args.sound == "on"
+    sounds = prepare_sounds(bar) if args.sound_button != "off" else {}
+
+    def play(name):
+        if sound_on and name in sounds:
+            audio_play(bar, sounds[name])
+
     print(startup_message(bar, args, start, args.doomsday, level), flush=True)
     shown_ids = set()
     try:
@@ -1220,10 +1311,18 @@ def main(argv=None):
             now = time.monotonic()
             boost = probe.boost(now, args.bc250_boost)
 
+            if buttons.get("sound") is not None and buttons["sound"].pressed() != 0:
+                sound_on = not sound_on
+                print(f"sound {'on' if sound_on else 'off'} "
+                      f"({args.sound_button})", flush=True)
+                play("on" if sound_on else "off")
+                continue
+
             if buttons.get("reset") is not None and buttons["reset"].pressed() > 0:
                 reset_until = now + args.reset_seconds
                 print(f"reset button: doomsday level rewound to 0 "
                       f"for {args.reset_seconds:.0f}s", flush=True)
+                play("chime")
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
                     events=(), calm_override=True, reset=True, boost=boost)
@@ -1234,6 +1333,7 @@ def main(argv=None):
 
             if buttons.get("calm") is not None and buttons["calm"].pressed() > 0:
                 calm_until = now + args.calm_seconds
+                play("chime")
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
                     events=(), calm_override=True, reset=now < reset_until, boost=boost)
@@ -1253,12 +1353,19 @@ def main(argv=None):
                     events=trig_events, calm_override=calm_active,
                     reset=now < reset_until, boost=boost)
                 ok, shown_ids = _post_frame(bar, shown_ids, elements, led_color)
+                if trig_eid:
+                    play(EVENT_SOUND.get(trig_eid, EVENT_SOUND_DEFAULT))
+                elif sound_on and not calm_active:
+                    hm = haunted_minute(moment, level, args.hour12, args.chaos)
+                    if hm["weird"] and hm["visual_phase"] > 0:
+                        play("glitch")
                 if ok and trig_events:
                     events.defer(trig_events[0][1], time.monotonic())
                 minute_at = time.monotonic() + seconds_to_next_minute()
                 now = time.monotonic()
             if not calm_active and events.is_due(now):
                 _eid, name, duration = events.pick(level, now)
+                play(EVENT_SOUND.get(_eid, EVENT_SOUND_DEFAULT))
                 elements, level, led_color = frame_elements(
                     layers, datetime.now(), args, start, args.doomsday,
                     events=((name, duration),), boost=boost)
