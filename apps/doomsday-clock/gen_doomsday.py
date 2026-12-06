@@ -15,8 +15,9 @@ The screen is 72x16. Five looks tell one story, from cosy Christmas to the end:
 
 Two overlays play on top of the digits (low/high corruption). One-shot events are
 drawn last by the app: a calm set for the NOEL phase (peaceful sleigh, shooting
-star, twinkling gift) and the hijacked ones (drone sleigh, booby-trapped present,
-robot, crack, static, HAL, elf-bots, EMP, panic banner, reindeer) from phase 1 up.
+star, twinkling gift, one Santa-hat whale) and the hijacked ones (drone sleigh,
+booby-trapped present, robot, crack, static, HAL, elf-bots, EMP, panic banner,
+reindeer, pod of container-whales) from phase 1 up.
 
 All loops are 300 frames at 20 fps = 15 s, chosen to divide 60 s: a minute
 redraw restarts them exactly on the minute. Every moving term is periodic over
@@ -250,6 +251,8 @@ C = {
     "coal": (34, 38, 48, 255),
     "carrot": (255, 130, 20, 255), "dark_red": (90, 12, 16, 255),
     "snow_shadow": (168, 204, 242, 255), "fog": (172, 180, 192, 255),
+    # Docker-whale blue (Moby) + darker shade for tail/belly
+    "docker": (65, 182, 230, 255), "docker_d": (36, 140, 200, 255),
 }
 
 # Shared 11x12 silhouette across all 5 phases (placed at x=4, y=2 -> x=4..14, y=2..13)
@@ -403,6 +406,36 @@ NIGHT_SNOWMAN_PAL = dict(SNOWMAN_PAL, h=C["steel"], c=C["amber"])
 # the coal one (invisible on the black night sky) or the steel robot helmet.
 NIGHT_SNOWMAN_NOEL_PAL = dict(SNOWMAN_PAL, h=C["crimson"])
 SLEIGH_PAL = {"r": C["crimson"], "g": C["gold"], ".": None}
+# Moby the docker whale, facing left: containers stacked on the back (c/d/a),
+# eye (e), tail fluke + belly shade (t/s), Santa hat for the cozy variant (h/w).
+WHALE = [
+    "..cc..dd.....",
+    "..cc..dd...t.",
+    ".bbbbbbbbbbtt",
+    "bbbbbbbbbb...",
+    "bbb.ebbbb....",
+    ".bbbbbbbb....",
+    "..ssssss.....",
+]
+WHALE_SMALL = [
+    ".aa.....",
+    "bbb...t.",
+    "bbebb.tt",
+    ".bbbb...",
+    "..ss....",
+]
+WHALE_COZY = [
+    "..w..........",
+    ".hhh.......t.",
+    ".bbbbbbbbbbtt",
+    "bbbbbbbbbb...",
+    "bbb.ebbbb....",
+    ".bbbbbbbb....",
+    "..ssssss.....",
+]
+WHALE_PAL = {"b": C["docker"], "e": C["coal"], "c": C["crimson"], "d": C["gold"],
+             "a": C["fir2"], "t": C["docker_d"], "s": C["docker_d"],
+             "h": C["crimson"], "w": C["white"], ".": None}
 ELF_PAL = {"g": C["fir2"], "m": C["metal"], "r": C["crimson"], "d": C["steel"], ".": None}
 REINDEER_PAL = {"g": C["gold"], "t": C["trunk"], "r": C["crimson"], ".": None}
 
@@ -1017,6 +1050,38 @@ def event_gift(frames):
         frames.append(fr)
 
 
+def event_whales(frames):
+    """A pod of container-whales (the agent swarm) crosses the top, left to
+    right: a big one carrying two containers, two small ones following, each
+    bobbing on its own phase, with a bubble from the blowhole every so often."""
+    for f in range(60):
+        fr = blank()
+        lead = -15 + int((f / 59.0) * 105)
+        for lag, rows, y0, ph in ((0, WHALE, 1, 0.0), (17, WHALE_SMALL, 3, 2.1), (30, WHALE_SMALL, 5, 4.2)):
+            x = lead - lag
+            y = y0 + int(round(math.sin(2 * math.pi * f / 30.0 + ph)))
+            sprite(fr, rows, x, y, WHALE_PAL)
+            # wake: two dim pixels behind the tail
+            if 0 <= x + len(rows[0]) - 1 < W:
+                put(fr, x + len(rows[0]) - 1, y + 3, C["ice"], 90)
+            # blowhole bubble every 15 frames
+            if f % 15 == (0 if lag == 0 else 7) and 0 <= x + 2 < W:
+                put(fr, x + 2, y - 1, C["white"], 160)
+        frames.append(fr)
+
+
+def event_whale_cozy(frames):
+    """One whale wearing a Santa hat swims across the top; calm, no containers."""
+    for f in range(60):
+        fr = blank()
+        x = -15 + int((f / 59.0) * 105)
+        y = 3 + int(round(math.sin(2 * math.pi * f / 30.0)))
+        sprite(fr, WHALE_COZY, x, y, WHALE_PAL)
+        if f % 15 == 0 and 0 <= x + 2 < W:
+            put(fr, x + 2, y - 1, C["white"], 160)
+        frames.append(fr)
+
+
 # ---- build / verify ----------------------------------------------------------
 def frames_for(kind, frames=None, night=False):
     """Render `frames` (default: all FRAMES) of one loop."""
@@ -1053,6 +1118,8 @@ ASSETS["doom_emp.anim"] = ("event", event_emp)
 ASSETS["doom_panic.anim"] = ("event", event_panic)
 ASSETS["doom_present.anim"] = ("event", event_present)
 ASSETS["doom_rudolph.anim"] = ("event", event_rudolph)
+ASSETS["doom_whales.anim"] = ("event", event_whales)
+ASSETS["doom_whale_cozy.anim"] = ("event", event_whale_cozy)
 
 
 def render(name, frames=None):

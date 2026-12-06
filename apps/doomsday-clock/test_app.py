@@ -556,14 +556,17 @@ class Events(unittest.TestCase):
 
     def test_calm_phase_pool_is_cozy_only(self):
         # Phase 0 must not fire the hijacked sleigh or the booby-trapped present.
-        self.assertEqual(set(app.PHASE_EVENTS[0]), {"sleigh_cozy", "star", "gift"})
+        self.assertEqual(set(app.PHASE_EVENTS[0]), {"sleigh_cozy", "star", "gift", "whale_cozy"})
         for eid in app.PHASE_EVENTS[0]:
             self.assertIn(app.EVENTS[eid][0], app.all_assets())
         self.assertNotIn("sleigh", app.PHASE_EVENTS[0])
         self.assertNotIn("present", app.PHASE_EVENTS[0])
-        # The creepy ones stay available from phase 1 up.
+        self.assertNotIn("whales", app.PHASE_EVENTS[0])
+        # The creepy ones (incl. the container-whale pod) stay from phase 1 up.
         self.assertIn("sleigh", app.PHASE_EVENTS[1])
         self.assertIn("present", app.PHASE_EVENTS[1])
+        for phase in (1, 2, 3, 4):
+            self.assertIn("whales", app.PHASE_EVENTS[phase])
 
     def test_trigger_times_and_hourly_phase_two_plus(self):
         for hour, minute in ((23, 59), (0, 0), (11, 11), (22, 22)):
@@ -880,6 +883,29 @@ class GeneratedArt(unittest.TestCase):
                 self.assertTrue(bright_noise(frame), "no static noise pixels")
         self.assertNotEqual(bright_noise(frames[0]), bright_noise(frames[1]),
                             "static noise does not flicker between frames")
+
+    def test_whale_event_is_a_moving_container_pod(self):
+        # Sprites: rectangular rows, inside the 72x16 canvas.
+        for rows in (gen.WHALE, gen.WHALE_SMALL, gen.WHALE_COZY):
+            with self.subTest(sprite=len(rows)):
+                w = len(rows[0])
+                self.assertTrue(all(len(r) == w for r in rows))
+                self.assertLessEqual(w, gen.W)
+                self.assertLessEqual(len(rows), gen.H)
+        docker = gen.C["docker"][:3]
+        # The pod event moves and carries docker-blue whale pixels.
+        f0 = gen.render("doom_whales.anim", [0])[0]
+        f30 = gen.render("doom_whales.anim", [30])[0]
+        self.assertNotEqual(bytes(f0), bytes(f30))
+        self.assertTrue(any(tuple(f30[i:i + 3]) == docker
+                            for i in range(0, len(f30), 4)))
+        # The cozy variant is a single whale with a crimson Santa hat.
+        cozy = gen.render("doom_whale_cozy.anim", [30])[0]
+        self.assertTrue(any(tuple(cozy[i:i + 3]) == docker
+                            for i in range(0, len(cozy), 4)))
+        hat = gen.C["crimson"][:3]
+        self.assertTrue(any(tuple(cozy[i:i + 3]) == hat
+                            for i in range(0, len(cozy), 4)))
 
     def test_snowman_stands_on_the_snow_hill(self):
         # The snowman is drawn one row up (y=5..14) and the hill dips to y=15

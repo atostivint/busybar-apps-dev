@@ -110,14 +110,16 @@ EVENTS = {
     "panic": ("doom_panic.anim", 2.0),
     "present": ("doom_present.anim", 2.5),
     "rudolph": ("doom_rudolph.anim", 2.75),
+    "whales": ("doom_whales.anim", 3.0),
+    "whale_cozy": ("doom_whale_cozy.anim", 3.0),
 }
 
 PHASE_EVENTS = (
-    ("sleigh_cozy", "star", "gift"),
-    ("sleigh", "present", "elves", "static", "hal"),
-    ("sleigh", "present", "rudolph", "elves", "robot", "emp", "static", "hal"),
-    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static"),
-    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static"),
+    ("sleigh_cozy", "star", "gift", "whale_cozy"),
+    ("sleigh", "present", "elves", "static", "hal", "whales"),
+    ("sleigh", "present", "rudolph", "elves", "robot", "emp", "static", "hal", "whales"),
+    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales"),
+    ("rudolph", "present", "hal", "emp", "panic", "crack", "robot", "static", "whales"),
 )
 
 BUTTONS = {"ok": 0, "back": 1, "start": 2}
